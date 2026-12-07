@@ -91,9 +91,13 @@ async function clearUserData() {
     await database.practiceQuestion.deleteMany({ where: { userId: 'user-1' } });
     await database.importTask.deleteMany({ where: { userId: 'user-1' } });
     await database.importBatch.deleteMany({ where: { userId: 'user-1' } });
+    await database.cenRelation.deleteMany({ where: { userId: 'user-1' } });
+    await database.cenTrace.deleteMany({ where: { userId: 'user-1' } });
     await database.reviewSchedule.deleteMany();
     await database.paperGroup.deleteMany({ where: { userId: 'user-1' } });
     await database.customQuestionType.deleteMany({ where: { userId: 'user-1' } });
+    await database.cenRelation.deleteMany({ where: { userId: 'user-1' } });
+    await database.cenTrace.deleteMany({ where: { userId: 'user-1' } });
 }
 
 beforeAll(() => {
@@ -122,6 +126,8 @@ beforeEach(async () => {
     await database.questionBank.deleteMany();
     await database.errorItem.deleteMany();
     await database.knowledgeTag.deleteMany();
+    await database.cenRelation.deleteMany();
+    await database.cenTrace.deleteMany();
     await database.subject.deleteMany();
     await database.user.deleteMany();
     await database.user.create({ data: { id: 'user-1', email: mocks.session.user.email, password: 'test-only' } });
@@ -277,9 +283,11 @@ describe('数据导出后再导入（真实 SQLite）', () => {
         spy.mockRestore();
     });
 
-    it('导出文件使用第 31 版格式，包含 tagSet、小问、练习生成题、试卷配图、题库来源、自定义题型、空共享关系与空的 extensions', async () => {
+    it('导出文件使用第 33 版格式，包含 tagSet、小问、练习生成题、试卷配图、题库来源、自定义题型、空共享关系与空的 extensions', async () => {
         const backup = await exportBackup();
-        expect(backup.version).toBe(31);
+        expect(backup.version).toBe(33);
+        expect(backup.cenTraces).toEqual([]);
+        expect(backup.cenRelations).toEqual([]);
         expect(backup.notebookShares).toEqual([]);
         expect(backup.errorItems.find((item: { id: string }) => item.id === 'item-1')?.subQuestions)
             .toBe(JSON.stringify([
@@ -317,6 +325,71 @@ describe('数据导出后再导入（真实 SQLite）', () => {
         expect(backup.practiceRecords).toEqual(
             expect.arrayContaining([expect.objectContaining({ practiceQuestionId: 'pq-1' })])
         );
+    });
+
+    it('CEN 根因链与关系随备份往返，错题与标签旧 ID 正确重映射且重复导入不新增', async () => {
+        await database.knowledgeTag.create({ data: { id: 'cen-from', name: '根因标签', subject: 'cen', tagSet: 'cen', userId: 'user-1' } });
+        await database.knowledgeTag.create({ data: { id: 'cen-to', name: '受影响知识点', subject: 'cen', tagSet: 'cen', userId: 'user-1' } });
+        await database.cenTrace.create({
+            data: {
+                id: 'cen-trace-1', userId: 'user-1', errorItemId: 'item-1', cenSet: 'cen',
+                chain: JSON.stringify([{ id: 'c1', label: '符号错误', tagId: 'cen-from' }]), version: 3,
+                createdAt: new Date('2026-10-02T00:00:00Z'), updatedAt: new Date('2026-10-03T00:00:00Z'),
+            },
+        });
+        await database.cenRelation.create({
+            data: { id: 'cen-rel-1', userId: 'user-1', cenSet: 'cen', fromTagId: 'cen-from', toTagId: 'cen-to', kind: 'root-cause' },
+        });
+
+        const backup = await exportBackup();
+        expect(backup.version).toBe(33);
+        expect(backup.cenTraces).toEqual([expect.objectContaining({ id: 'cen-trace-1', version: 3 })]);
+        expect(backup.cenRelations).toEqual([expect.objectContaining({ id: 'cen-rel-1', kind: 'root-cause' })]);
+
+        await clearUserData();
+        const { stats } = await importBackup(backup);
+        expect(stats.cenTracesImported).toBe(1);
+        expect(stats.cenRelationsImported).toBe(1);
+
+        const item = await database.errorItem.findFirstOrThrow({ where: { shortId: 'AbC234' } });
+        const trace = await database.cenTrace.findFirstOrThrow({ where: { userId: 'user-1' } });
+        expect(trace.errorItemId).toBe(item.id);
+        expect(trace.version).toBe(3);
+        const from = await database.knowledgeTag.findFirstOrThrow({ where: { name: '根因标签', tagSet: 'cen' } });
+        expect(JSON.parse(trace.chain)).toEqual([{ id: 'c1', label: '符号错误', tagId: from.id }]);
+
+        const to = await database.knowledgeTag.findFirstOrThrow({ where: { name: '受影响知识点', tagSet: 'cen' } });
+        const relation = await database.cenRelation.findFirstOrThrow({ where: { userId: 'user-1' } });
+        expect(relation).toMatchObject({ fromTagId: from.id, toTagId: to.id, kind: 'root-cause' });
+
+        await importBackup(backup);
+        expect(await database.cenTrace.count()).toBe(1);
+        expect(await database.cenRelation.count()).toBe(1);
+    });
+
+    it('旧版 CEN 链路节点没有 tagId 时按纯文本节点导入', async () => {
+        await database.cenTrace.create({
+            data: {
+                id: 'cen-trace-legacy', userId: 'user-1', errorItemId: 'item-1', cenSet: 'cen',
+                chain: JSON.stringify([{ id: 'c1', label: '符号错误' }]), version: 1,
+            },
+        });
+        const backup = await exportBackup();
+        await clearUserData();
+        const { stats } = await importBackup(backup);
+        expect(stats.cenTracesImported).toBe(1);
+        const trace = await database.cenTrace.findFirstOrThrow({ where: { userId: 'user-1' } });
+        expect(JSON.parse(trace.chain)).toEqual([{ id: 'c1', label: '符号错误' }]);
+    });
+
+    it('旧版备份缺少 CEN 字段时正常导入', async () => {
+        const backup = await exportBackup();
+        const legacy = { ...backup, version: 31 };
+        delete legacy.cenTraces;
+        delete legacy.cenRelations;
+        const { stats } = await importBackup(legacy);
+        expect(stats.cenTracesImported).toBe(0);
+        expect(stats.cenRelationsImported).toBe(0);
     });
 
     it('真题库与题目随备份往返，按 ID 去重且不影响错题', async () => {
@@ -1180,7 +1253,7 @@ describe('数据导出后再导入（真实 SQLite）', () => {
         expect(response.status).toBe(200);
         const compressed = Buffer.from(await response.arrayBuffer());
         expect([compressed[0], compressed[1]]).toEqual([0x1f, 0x8b]);
-        expect(JSON.parse(gunzipSync(compressed).toString('utf8')).version).toBe(31);
+        expect(JSON.parse(gunzipSync(compressed).toString('utf8')).version).toBe(33);
 
         await clearUserData();
         const imported = await IMPORT(new Request('http://localhost/api/import', {

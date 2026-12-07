@@ -6,6 +6,7 @@ import type { AuthenticatedContext } from "@/lib/api-handler";
 import { createLogger } from "@/lib/logger";
 import { errorItemAccessSelect, resolveErrorItemRole } from "@/lib/notebook-access";
 import { isAdmin } from "@/lib/auth-utils";
+import { deleteCenTracesForAuthorizedErrorItems } from "@/lib/cen/lifecycle";
 
 const logger = createLogger('api:error-items:delete');
 
@@ -30,9 +31,12 @@ export const DELETE = withUser(async (_req: Request, { user, params }: RouteCont
             return forbidden("Only the owner or an administrator can delete this item");
         }
 
-        // Delete the item
-        await prisma.errorItem.delete({
-            where: { id: id },
+        // Delete the item：CEN 链路无外键，与错题在同一事务内清理，避免孤儿链路
+        await prisma.$transaction(async (tx) => {
+            await tx.errorItem.delete({
+                where: { id: id },
+            });
+            await deleteCenTracesForAuthorizedErrorItems([id], tx);
         });
 
         return NextResponse.json({ message: "Deleted successfully" });

@@ -21,6 +21,12 @@ const mocks = vi.hoisted(() => ({
     mockPrismaErrorItem: {
         updateMany: vi.fn(async () => ({ count: 0 })),
     },
+    mockPrismaCenTrace: {
+        deleteMany: vi.fn(async () => ({ count: 0 })),
+    },
+    mockPrismaCenRelation: {
+        deleteMany: vi.fn(async () => ({ count: 0 })),
+    },
     mockSession: {
         user: {
             email: 'test@example.com',
@@ -33,7 +39,12 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/prisma', () => ({
     prisma: {
         user: mocks.mockPrismaUser,
-        $transaction: vi.fn((fn: (tx: unknown) => unknown) => fn({ user: mocks.mockPrismaUser, errorItem: mocks.mockPrismaErrorItem })),
+        $transaction: vi.fn((fn: (tx: unknown) => unknown) => fn({
+            user: mocks.mockPrismaUser,
+            errorItem: mocks.mockPrismaErrorItem,
+            cenTrace: mocks.mockPrismaCenTrace,
+            cenRelation: mocks.mockPrismaCenRelation,
+        })),
     },
 }));
 

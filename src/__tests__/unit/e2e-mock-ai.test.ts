@@ -2,8 +2,11 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { startMockAI, DUMMY_KEY } from '../../../e2e/support/mock-ai.mjs';
 import { OpenAIProvider } from '@/lib/ai/openai-provider';
+import { buildCenExtractPrompt, CEN_EXTRACT_TASK } from '@/lib/cen/ai-prompt';
+import { parseSuggestedChain } from '@/lib/cen/ai-extract';
 
 vi.mock('@/lib/config', () => ({ getAppConfig: () => ({ prompts: {} }) }));
+vi.mock('@/lib/ai', () => ({ getAIService: vi.fn() }));
 vi.mock('@/lib/logger', () => ({ createLogger: () => ({ info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn(), box: vi.fn() }) }));
 let mock: Awaited<ReturnType<typeof startMockAI>>;
 let provider: OpenAIProvider;
@@ -37,6 +40,18 @@ describe('本地模型服务与真实适配器的协议', () => {
         const result = await provider.generateSimilarQuestion('求面积。E2E_protocol_A', [], 'zh', 'medium', '初二上');
         expect(result.questionText).toContain('E2E_protocol_A变式');
         expect(result.figureSvg).toContain('<svg');
+    });
+    it('CEN 根因链提取使用专用协议返回严格 JSON 数组', async () => {
+        const prompt = buildCenExtractPrompt('根因：公式记错。E2E_protocol_A', 'zh');
+        const raw = await (provider as unknown as {
+            run: (request: { task: string; system: string; user: string }) => Promise<string>;
+        }).run({ task: CEN_EXTRACT_TASK, ...prompt });
+        expect(parseSuggestedChain(raw)).toEqual([
+            { id: 'c1', label: '根因：E2E_protocol_A' },
+            { id: 'c2', label: '后果：E2E_protocol_A' },
+        ]);
+        expect(mock.cases.get('protocol')?.calls).toContainEqual(expect.objectContaining({ operation: 'cen-extract' }));
+        expect(mock.violations).toEqual([]);
     });
     it('模型判题使用 correct 字段且不产生未声明请求', async () => {
         expect(await provider.gradeAnswer({ questionText: '证明奇偶性', answerText: '按定义', userAnswer: '给出论证' })).toMatchObject({ correct: true });

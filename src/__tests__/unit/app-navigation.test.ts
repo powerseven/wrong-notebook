@@ -88,8 +88,9 @@ describe("app-navigation", () => {
         // 复习与真题库仍可从练习页快捷入口进入
         expect(practice.match("/review")).toBe(false);
         expect(practice.match("/banks")).toBe(false);
-        // 桌面顶部导航仍为 7 项，高亮规则不变
-        expect(NAV_ITEMS).toHaveLength(7);
+        // 桌面顶部导航新增 CEN 入口，共 8 项；高亮规则不变
+        expect(NAV_ITEMS).toHaveLength(8);
+        expect(findActiveNavKey("/cen")).toBe("cen");
         expect(findActiveNavKey("/review")).toBe("review");
         expect(findActiveNavKey("/exams")).toBe("exams");
     });
@@ -103,6 +104,7 @@ describe("app-navigation", () => {
             "stats",
             "exams",
             "banks",
+            "cen",
         ]);
         expect(translations.zh.nav.practice).toBe("提升");
     });

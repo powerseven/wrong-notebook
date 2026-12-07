@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { BarChart3, BookOpen, CalendarCheck, FileText, LibraryBig, PlusCircle, Sparkles } from "lucide-react";
+import { BarChart3, BookOpen, CalendarCheck, FileText, GitBranch, LibraryBig, PlusCircle, Sparkles } from "lucide-react";
 import type { translations } from "@/lib/translations";
 import { DEFAULT_MOBILE_NAV_FOURTH, isMobileNavFourth, type MobileNavFourth } from "@/lib/mobile-nav";
 
@@ -30,6 +30,8 @@ export const NAV_ITEMS: NavItem[] = [
     { key: "stats", href: "/stats", icon: BarChart3, match: (p) => p.startsWith("/stats") || p.startsWith("/tags") },
     { key: "exams", href: "/exams", icon: FileText, match: (p) => p.startsWith("/exams") },
     { key: "banks", href: "/banks", icon: LibraryBig, match: (p) => p.startsWith("/banks") },
+    // CEN 根因追寻：fork 自有入口，桌面端顶部导航可见
+    { key: "cen", href: "/cen", icon: GitBranch, match: (p) => p.startsWith("/cen") },
 ];
 
 function requireNavItem(key: NavKey): NavItem {

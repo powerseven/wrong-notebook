@@ -13,6 +13,7 @@ import { createTagSchema, deleteTagQuerySchema } from '@/lib/schemas/tags';
 import { createLogger } from '@/lib/logger';
 import type { KnowledgeTag } from '@prisma/client';
 import { getNotebookRole } from '@/lib/notebook-access';
+import { deleteCenRelationsForTags } from '@/lib/cen/lifecycle';
 
 const logger = createLogger('api:tags');
 
@@ -255,8 +256,12 @@ async function handleDelete(request: NextRequest, { user }: AuthenticatedContext
         return NextResponse.json({ error: 'Tag not found or not deletable' }, { status: 404 });
     }
 
-    await prisma.knowledgeTag.delete({
-        where: { id: tagId },
+    // CEN 关系用字符串 ID 指向标签，无外键；与标签删除放在同一事务内清理
+    await prisma.$transaction(async (tx) => {
+        await deleteCenRelationsForTags(user.id, [tagId], tx);
+        await tx.knowledgeTag.delete({
+            where: { id: tagId },
+        });
     });
 
     return NextResponse.json({ success: true });

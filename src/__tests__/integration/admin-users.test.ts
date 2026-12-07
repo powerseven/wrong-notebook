@@ -16,6 +16,12 @@ const mocks = vi.hoisted(() => ({
     },
     mockAiUsage: { groupBy: vi.fn() },
     mockAiCompletion: { groupBy: vi.fn() },
+    mockPrismaCenTrace: {
+        deleteMany: vi.fn(async () => ({ count: 0 })),
+    },
+    mockPrismaCenRelation: {
+        deleteMany: vi.fn(async () => ({ count: 0 })),
+    },
     mockSession: {
         user: {
             id: 'admin-id',
@@ -39,6 +45,13 @@ vi.mock('@/lib/prisma', () => ({
         user: mocks.mockPrismaUser,
         aiUsage: mocks.mockAiUsage,
         aiCompletion: mocks.mockAiCompletion,
+        cenTrace: mocks.mockPrismaCenTrace,
+        cenRelation: mocks.mockPrismaCenRelation,
+        $transaction: vi.fn((fn: (tx: unknown) => unknown) => fn({
+            user: mocks.mockPrismaUser,
+            cenTrace: mocks.mockPrismaCenTrace,
+            cenRelation: mocks.mockPrismaCenRelation,
+        })),
     },
 }));
 

@@ -27,6 +27,9 @@ export interface ImportStats {
     questionBanksCreated: number;
     bankQuestionsCreated: number;
     customQuestionTypesCreated: number;
+    /** CEN 根因链/关系导入条数（fork 自有，旧版备份为 0） */
+    cenTracesImported: number;
+    cenRelationsImported: number;
     extensionsImported: Record<string, number>;
 }
 
@@ -110,6 +113,8 @@ export function createImportContext({ tx, user, importAll, normalized }: ImportW
             questionBanksCreated: 0,
             bankQuestionsCreated: 0,
             customQuestionTypesCreated: 0,
+            cenTracesImported: 0,
+            cenRelationsImported: 0,
             extensionsImported: {},
         },
         masteryIds: new Set<string>(),
