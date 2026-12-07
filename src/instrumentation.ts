@@ -4,6 +4,10 @@ export async function register() {
         const { setupGlobalProxy } = await import('./lib/global-proxy');
         setupGlobalProxy();
 
+        // CEN 扩展点：注册题目保存钩子（fork 自有，位于 src/lib/cen/save-hook.ts）
+        const { registerCenQuestionSaveHook } = await import('./lib/cen/save-hook');
+        registerCenQuestionSaveHook();
+
         // 构建阶段不启动定时任务与数据库 PRAGMA 初始化
         if (process.env.NEXT_PHASE !== 'phase-production-build') {
             const { ensureSqlitePragmas } = await import('./lib/sqlite-pragmas');

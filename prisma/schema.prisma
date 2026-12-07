@@ -664,3 +664,35 @@ model TelemetryError {
   @@index([forwardedAt, createdAt])
   @@index([fingerprint, createdAt])
 }
+
+/// fork 自有：单道错题的 CEN 根因链。只存字符串 ID，不与 User / ErrorItem 建 Prisma relation，
+/// 避免为上游模型添加反向字段；权限在服务层按 userId 强制过滤。
+model CenTrace {
+  id          String   @id @default(cuid())
+  userId      String
+  errorItemId String
+  cenSet      String   @default("cen") // 与 KnowledgeTag.tagSet 对应，默认 CEN 独立体系
+  chain       String   // JSON 数组：[{ id, label }]，由 mistakeAnalysis 确定性解析或用户编辑
+  version     Int      @default(1) // 链路修订号，更新时 +1，写接口据此做并发校验
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([userId, errorItemId, cenSet])
+  @@index([userId, createdAt])
+  @@index([cenSet])
+}
+
+/// fork 自有：CEN 知识点之间的根因/前置关系。from → to 方向固定，端点为 tagSet='cen' 的 KnowledgeTag id。
+model CenRelation {
+  id         String   @id @default(cuid())
+  userId     String
+  cenSet     String   @default("cen")
+  fromTagId  String
+  toTagId    String
+  kind       String   // root-cause 根因 → 受影响知识点 | prerequisite 前置 → 后继
+  createdAt  DateTime @default(now())
+
+  @@unique([userId, cenSet, fromTagId, toTagId, kind])
+  @@index([userId, cenSet, kind])
+  @@index([userId, toTagId])
+}

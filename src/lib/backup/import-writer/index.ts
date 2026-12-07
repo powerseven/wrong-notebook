@@ -15,6 +15,7 @@ import { importReviewSchedules, importExamPapers } from "./exams";
 import { importPracticeRecords, syncMasteryThreshold } from "./practice";
 import { importPracticeQuestions } from "./practice-questions";
 import { importRegisteredExtensions } from "./misc";
+import { importCenBackup } from "@/lib/cen/backup";
 
 export { createImportContext } from "./types";
 export type { ImportStats, ImportContext, ImportWriterOptions, ImportWriterResult } from "./types";
@@ -48,6 +49,19 @@ export async function importBackupData(options: ImportWriterOptions): Promise<Im
     await syncMasteryThreshold(ctx);
     // 10. 导入扩展数据；待校对任务与未完成批次不再参与导入
     await importRegisteredExtensions(ctx);
+    // 11. CEN fork 数据：复用上面的错题/标签 ID 映射，在事务结束前写完
+    const cen = await importCenBackup({
+        tx: ctx.tx,
+        userId: ctx.user.id,
+        importAll: ctx.importAll,
+        errorItemIdMap: ctx.errorItemIdMap,
+        tagIdMap: ctx.tagIdMap,
+        systemTagIdMap: ctx.systemTagIdMap,
+        cenTraces: ctx.normalized.data.cenTraces,
+        cenRelations: ctx.normalized.data.cenRelations,
+    });
+    ctx.stats.cenTracesImported = cen.traces;
+    ctx.stats.cenRelationsImported = cen.relations;
 
     return { stats: ctx.stats, masteryIds: [...ctx.masteryIds] };
 }

@@ -32,6 +32,7 @@ const EXPORT_PRACTICE_QUESTION_BATCH_SIZE = 200;
 /** 试卷带整页作答照片与切图，单条体积大，批次更小 */
 const EXPORT_EXAM_PAPER_BATCH_SIZE = 20;
 const EXPORT_QUESTION_BANK_BATCH_SIZE = 10;
+const EXPORT_CEN_BATCH_SIZE = 200;
 
 /** 按 id 游标分批读取，顺序稳定且不依赖 OFFSET */
 async function* paginate<T extends { id: string }>(
@@ -85,6 +86,9 @@ async function* streamBackupData(source: BackupStreamSource): AsyncGenerator<str
         paperGroups: source.paperGroups.length,
         customQuestionTypes: source.customQuestionTypes.length,
         questionBanks: 0,
+        // CEN 是 fork 自有数据，按用户隔离，与错题本共享范围无关
+        cenTraces: 0,
+        cenRelations: 0,
     };
     const animations: AnimationNarrationSource[] = [];
 
@@ -228,6 +232,39 @@ async function* streamBackupData(source: BackupStreamSource): AsyncGenerator<str
     yield `,"paperGroups":${JSON.stringify(source.paperGroups)}`;
     yield `,"customQuestionTypes":${JSON.stringify(source.customQuestionTypes)}`;
 
+    // version 32 起：CEN 根因链与关系随备份导出（旧版导入端会忽略这两个字段）
+    yield `,"cenTraces":[`;
+    first = true;
+    for await (const batch of paginate((cursor) => prisma.cenTrace.findMany({
+        where: userFilter,
+        orderBy: { id: 'asc' },
+        take: EXPORT_CEN_BATCH_SIZE,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    }), EXPORT_CEN_BATCH_SIZE)) {
+        for (const row of batch) {
+            yield `${first ? '' : ','}${JSON.stringify(row)}`;
+            first = false;
+        }
+        counts.cenTraces += batch.length;
+    }
+    yield `]`;
+
+    yield `,"cenRelations":[`;
+    first = true;
+    for await (const batch of paginate((cursor) => prisma.cenRelation.findMany({
+        where: userFilter,
+        orderBy: { id: 'asc' },
+        take: EXPORT_CEN_BATCH_SIZE,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    }), EXPORT_CEN_BATCH_SIZE)) {
+        for (const row of batch) {
+            yield `${first ? '' : ','}${JSON.stringify(row)}`;
+            first = false;
+        }
+        counts.cenRelations += batch.length;
+    }
+    yield `]`;
+
     yield `,"questionBanks":[`;
     if (exportAll) {
         first = true;
@@ -273,6 +310,8 @@ async function* streamBackupData(source: BackupStreamSource): AsyncGenerator<str
         ttsSpeechesCount: ttsSpeeches.length,
         questionBanksCount: counts.questionBanks,
         customQuestionTypesCount: counts.customQuestionTypes,
+        cenTracesCount: counts.cenTraces,
+        cenRelationsCount: counts.cenRelations,
     }, 'Data export completed');
     void recordEvent("data_exported", { scope: exportAll ? "all" : "user", rows: rowsBucket(counts.errorItems) });
 }

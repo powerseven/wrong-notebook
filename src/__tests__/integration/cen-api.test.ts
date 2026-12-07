@@ -1,0 +1,133 @@
+// @vitest-environment node
+/** CEN API（真实 SQLite）：链路 CRUD/版本冲突、关系幂等与自环、按用户隔离。 */
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import type { PrismaClient } from '@prisma/client';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+    prisma: undefined as PrismaClient | undefined,
+    session: { user: { id: 'user-1', email: 'cen-api@example.com', role: 'user' }, expires: '2099-01-01' },
+}));
+
+vi.mock('@/lib/prisma', () => ({ get prisma() { return mocks.prisma; } }));
+vi.mock('next-auth', () => ({ getServerSession: vi.fn(async () => mocks.session) }));
+vi.mock('@/lib/auth', () => ({ authOptions: {} }));
+vi.mock('@/lib/logger', () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
+
+import { GET as LIST_TRACES, POST as CREATE_TRACE } from '@/app/api/cen/traces/route';
+import { DELETE as DELETE_TRACE, GET as GET_TRACE, PUT as UPDATE_TRACE } from '@/app/api/cen/traces/[id]/route';
+import { GET as LIST_RELATIONS, POST as CREATE_RELATION } from '@/app/api/cen/relations/route';
+import { DELETE as DELETE_RELATION } from '@/app/api/cen/relations/[id]/route';
+
+let database: PrismaClient;
+let directory: string;
+
+function jsonRequest(path: string, method: string, body?: unknown): Request {
+    return new Request(`http://localhost${path}`, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+    });
+}
+
+beforeAll(async () => {
+    directory = mkdtempSync(join(tmpdir(), 'cen-api-test-'));
+    const url = `file:${join(directory, 'test.db')}`;
+    execFileSync(process.execPath, [resolve('node_modules/prisma/build/index.js'), 'migrate', 'deploy'], {
+        env: { ...process.env, DATABASE_URL: url }, stdio: 'pipe',
+    });
+    const { PrismaClient } = await import('@prisma/client');
+    database = new PrismaClient({ datasources: { db: { url } } });
+    mocks.prisma = database;
+}, 120000);
+
+beforeEach(async () => {
+    mocks.session = { user: { id: 'user-1', email: 'cen-api@example.com', role: 'user' }, expires: '2099-01-01' };
+    await database.cenRelation.deleteMany();
+    await database.cenTrace.deleteMany();
+    await database.errorItem.deleteMany();
+    await database.knowledgeTag.deleteMany();
+    await database.user.deleteMany();
+    await database.user.create({ data: { id: 'user-1', email: 'cen-api@example.com', password: 'test-only' } });
+    await database.user.create({ data: { id: 'user-2', email: 'other@example.com', password: 'test-only' } });
+    for (const userId of ['user-1', 'user-2']) {
+        await database.errorItem.create({ data: { id: `item-${userId}`, userId, originalImageUrl: '', questionText: `题目 ${userId}` } });
+    }
+});
+
+afterAll(async () => {
+    await database?.$disconnect();
+    if (directory) rmSync(directory, { recursive: true, force: true });
+});
+
+describe('CEN API', () => {
+    it('创建、读取、按版本更新与删除链路', async () => {
+        const created = await CREATE_TRACE(jsonRequest('/api/cen/traces', 'POST', {
+            errorItemId: 'item-user-1', chain: [{ id: 'c1', label: '符号错误' }],
+        }));
+        expect(created.status).toBe(201);
+        const { trace } = await created.json() as { trace: { id: string; version: number; chain: { label: string }[] } };
+        expect(trace.version).toBe(1);
+
+        const context = { params: Promise.resolve({ id: trace.id }) };
+        expect((await GET_TRACE(jsonRequest('/api/cen/traces/' + trace.id, 'GET'), context)).status).toBe(200);
+        const stale = await UPDATE_TRACE(jsonRequest('/api/cen/traces/' + trace.id, 'PUT', {
+            version: 5, chain: [],
+        }), context);
+        expect(stale.status).toBe(409);
+
+        const updated = await UPDATE_TRACE(jsonRequest('/api/cen/traces/' + trace.id, 'PUT', {
+            version: 1, chain: [{ id: 'c1', label: '审题不清' }],
+        }), context);
+        expect(updated.status).toBe(200);
+        expect((await updated.json() as { trace: { version: number; chain: { label: string }[] } }).trace).toMatchObject({
+            version: 2, chain: [{ label: '审题不清' }],
+        });
+
+        expect((await DELETE_TRACE(jsonRequest('/api/cen/traces/' + trace.id, 'DELETE'), context)).status).toBe(200);
+        expect((await GET_TRACE(jsonRequest('/api/cen/traces/' + trace.id, 'GET'), context)).status).toBe(404);
+    });
+
+    it('不能为其他用户的错题建链路，列表也只返回本人数据', async () => {
+        const foreign = await CREATE_TRACE(jsonRequest('/api/cen/traces', 'POST', { errorItemId: 'item-user-2' }));
+        expect(foreign.status).toBe(404);
+        await CREATE_TRACE(jsonRequest('/api/cen/traces', 'POST', { errorItemId: 'item-user-1' }));
+
+        mocks.session = { user: { id: 'user-2', email: 'other@example.com', role: 'user' }, expires: '2099-01-01' };
+        const list = await LIST_TRACES(jsonRequest('/api/cen/traces', 'GET'));
+        expect((await list.json() as { traces: unknown[] }).traces).toEqual([]);
+    });
+
+    it('用标签名创建关系幂等，拒绝自环，且按用户隔离', async () => {
+        const body = { fromLabel: '根因A', toLabel: '影响B', kind: 'root-cause' };
+        const first = await CREATE_RELATION(jsonRequest('/api/cen/relations', 'POST', body));
+        expect(first.status).toBe(201);
+        const second = await CREATE_RELATION(jsonRequest('/api/cen/relations', 'POST', body));
+        expect(second.status).toBe(201);
+        expect(await database.cenRelation.count()).toBe(1);
+        expect(await database.knowledgeTag.count({ where: { tagSet: 'cen' } })).toBe(2);
+
+        const tags = await database.knowledgeTag.findMany({ where: { tagSet: 'cen' } });
+        const loop = await CREATE_RELATION(jsonRequest('/api/cen/relations', 'POST', {
+            fromTagId: tags[0].id, toTagId: tags[0].id, kind: 'prerequisite',
+        }));
+        expect(loop.status).toBe(400);
+
+        const list = await LIST_RELATIONS(jsonRequest('/api/cen/relations', 'GET'));
+        const { relations } = await list.json() as { relations: { id: string; kind: string }[] };
+        expect(relations).toHaveLength(1);
+        expect(relations[0].kind).toBe('root-cause');
+
+        mocks.session = { user: { id: 'user-2', email: 'other@example.com', role: 'user' }, expires: '2099-01-01' };
+        const otherList = await LIST_RELATIONS(jsonRequest('/api/cen/relations', 'GET'));
+        expect(otherList.status).toBe(200);
+        expect((await otherList.json() as { relations: unknown[] }).relations).toEqual([]);
+        expect((await DELETE_RELATION(jsonRequest('/api/cen/relations/' + relations[0].id, 'DELETE'), {
+            params: Promise.resolve({ id: relations[0].id }),
+        })).status).toBe(404);
+        expect(await database.cenRelation.count()).toBe(1);
+    });
+});

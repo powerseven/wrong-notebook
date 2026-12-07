@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { MAX_BACKUP_CEN_CHAIN_LENGTH, MAX_BACKUP_CEN_RELATIONS, MAX_BACKUP_CEN_TRACES } from "@/lib/cen/backup-types";
+import type { BackupCenRelation, BackupCenTrace, ImportedBackupCenRelation, ImportedBackupCenTrace } from "@/lib/cen/backup-types";
 import {
     MAX_BACKUP_BANK_QUESTIONS,
     MAX_BACKUP_ERROR_ITEMS,
@@ -23,7 +25,7 @@ import {
  */
 
 /** 当前备份文件版本号 */
-export const BACKUP_VERSION = 31;
+export const BACKUP_VERSION = 32;
 
 /** 备份文件中的用户对象 */
 export interface BackupUser {
@@ -342,6 +344,9 @@ export interface BackupPaperGroup {
     updatedAt: string | Date;
 }
 
+/** CEN 根因链（version 32 起导出；旧版备份缺省为空数组） */
+export type { BackupCenTrace, BackupCenRelation };
+
 /** fork 扩展数据（version 7 起导出） */
 export interface BackupExtensionEntry {
     version: number;
@@ -406,6 +411,9 @@ export interface BackupFile {
     paperGroups: BackupPaperGroup[];
     /** 用户自定义题型（version 24 起导出） */
     customQuestionTypes: BackupCustomQuestionType[];
+    /** CEN 根因链与关系（version 32 起导出） */
+    cenTraces?: BackupCenTrace[];
+    cenRelations?: BackupCenRelation[];
     /** 全站共享的真题库（version 14 起导出） */
     questionBanks: BackupQuestionBank[];
     /** 动画讲解的云端语音 */
@@ -537,6 +545,9 @@ export interface ImportableBackupFile {
     examPapers?: ImportedBackupExamPaper[];
     paperGroups?: ImportedBackupPaperGroup[];
     customQuestionTypes?: ImportedBackupCustomQuestionType[];
+    /** version 32 起导出；旧版备份缺省时按空数组处理 */
+    cenTraces?: ImportedBackupCenTrace[];
+    cenRelations?: ImportedBackupCenRelation[];
     questionBanks?: ImportedBackupQuestionBank[];
     ttsSpeeches?: unknown;
     importTasks?: unknown;
@@ -568,6 +579,23 @@ const backupExamPaperSchema = backupIdObjectSchema.extend({
 const backupQuestionBankSchema = backupIdObjectSchema.extend({
     questions: z.array(z.unknown()).max(MAX_BACKUP_BANK_QUESTIONS).optional(),
 });
+const backupCenTraceSchema = backupIdObjectSchema.extend({
+    userId: z.string().min(1).max(200),
+    errorItemId: z.string().min(1).max(200),
+    cenSet: z.string().min(1).max(40),
+    chain: z.string().max(MAX_BACKUP_CEN_CHAIN_LENGTH),
+    version: z.number().int().min(1),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+});
+const backupCenRelationSchema = backupIdObjectSchema.extend({
+    userId: z.string().min(1).max(200),
+    cenSet: z.string().min(1).max(40),
+    fromTagId: z.string().min(1).max(200),
+    toTagId: z.string().min(1).max(200),
+    kind: z.enum(["root-cause", "prerequisite"]),
+    createdAt: z.string(),
+});
 
 /**
  * 顶层 schema 保持对未来字段的宽容，但对会进入导入写入器的嵌套数组做结构与数量校验。
@@ -587,6 +615,8 @@ const backupFileSchema = z.object({
     examPapers: z.array(backupExamPaperSchema).max(MAX_BACKUP_EXAM_PAPERS).optional(),
     paperGroups: z.array(z.record(z.string(), z.unknown())).max(MAX_BACKUP_PAPER_GROUPS).optional(),
     customQuestionTypes: z.array(z.record(z.string(), z.unknown())).max(MAX_BACKUP_TAGS).optional(),
+    cenTraces: z.array(backupCenTraceSchema).max(MAX_BACKUP_CEN_TRACES).optional(),
+    cenRelations: z.array(backupCenRelationSchema).max(MAX_BACKUP_CEN_RELATIONS).optional(),
     questionBanks: z.array(backupQuestionBankSchema).max(MAX_BACKUP_QUESTION_BANKS).optional(),
     importTasks: z.array(z.unknown()).max(MAX_BACKUP_ERROR_ITEMS).optional(),
     importBatches: z.array(z.unknown()).max(MAX_BACKUP_EXAM_PAPERS).optional(),
