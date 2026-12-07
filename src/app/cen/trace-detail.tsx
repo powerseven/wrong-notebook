@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { GitBranch, Loader2 } from "lucide-react";
+import { GitBranch, Loader2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -14,6 +14,13 @@ import { CenNodeTagPicker } from "./node-tag-picker";
 
 interface CenTraceDetailProps {
     id: string;
+}
+
+/** AI 只返回建议，不写库；用户仍需走现有 PUT 显式保存 */
+interface CenExtractResponse {
+    chain: CenChainNode[];
+    source: "ai" | "deterministic";
+    fallbackReason?: string;
 }
 
 function nextNodeId(nodes: CenChainNode[]): string {
@@ -34,6 +41,7 @@ export function CenTraceDetail({ id }: CenTraceDetailProps) {
     const [loading, setLoading] = useState(true);
     const [notice, setNotice] = useState("");
     const [saving, setSaving] = useState(false);
+    const [extracting, setExtracting] = useState(false);
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -74,6 +82,24 @@ export function CenTraceDetail({ id }: CenTraceDetailProps) {
 
     const handleTagCreated = (tag: CenTagDto): void => {
         setTags((current) => [...current.filter((item) => item.id !== tag.id), tag].sort((a, b) => a.name.localeCompare(b.name)));
+    };
+
+    const extractSuggestion = async (): Promise<void> => {
+        if (!trace) return;
+        setExtracting(true);
+        setNotice("");
+        try {
+            const data = await apiClient.post<CenExtractResponse>("/api/cen/extract", {
+                errorItemId: trace.errorItemId,
+            });
+            setNodes(data.chain);
+            setNotice(data.source === "ai" ? t.cen.aiExtracted : t.cen.aiExtractFallback);
+        } catch (error) {
+            frontendLogger.error("[CEN]", "Failed to generate chain suggestion", { error });
+            setNotice(t.cen.aiExtractFailed);
+        } finally {
+            setExtracting(false);
+        }
     };
 
     const save = async (): Promise<void> => {
@@ -156,6 +182,21 @@ export function CenTraceDetail({ id }: CenTraceDetailProps) {
                         >
                             <GitBranch className="mr-2 h-4 w-4" />{t.cen.addNode}
                         </Button>
+                        <div className="flex flex-wrap items-center gap-3">
+                            <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                data-testid="cen-ai-extract"
+                                disabled={extracting || saving}
+                                onClick={() => void extractSuggestion()}
+                            >
+                                {extracting
+                                    ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                                    : <Sparkles className="mr-2 h-4 w-4" />}
+                                {extracting ? t.cen.aiExtracting : t.cen.aiExtract}
+                            </Button>
+                        </div>
                         <div className="flex items-center gap-3">
                             <Button type="button" size="sm" data-testid="cen-save" onClick={() => void save()} disabled={saving}>
                                 {saving ? t.cen.saving : t.cen.save}

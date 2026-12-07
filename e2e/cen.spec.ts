@@ -147,3 +147,40 @@ test('[E2E-CEN03] /cen/graph 知识点管理可搜索、改名并二次确认删
         await scenario.db.knowledgeTag.deleteMany({ where: { userId: scenario.user.id, tagSet: 'cen' } });
     }
 });
+
+test('[E2E-CEN04] 显式点击后由本地模拟模型生成根因链建议，仍需手动保存', async ({ page, scenario }) => {
+    const marker = `E2E_${scenario.id}_C`;
+    const item = await scenario.item('C', { mistakeAnalysis: `根因：公式记错。${marker}` });
+
+    try {
+        await scenario.login(page);
+        await page.goto('/cen');
+        await page.locator('#cen-error-item-id').fill(item.id);
+        await page.getByRole('button', { name: /新建链路|New trace/ }).click();
+        await page.getByTestId('cen-trace-list').getByRole('link').first().click();
+
+        // 打开页面或建链都不应触发 AI；只有点击按钮才调用
+        expect((await scenario.model()).calls.filter((call) => call.operation === 'cen-extract')).toHaveLength(0);
+        const beforeSave = await scenario.db.cenTrace.findFirstOrThrow({ where: { userId: scenario.user.id, errorItemId: item.id } });
+        expect(JSON.parse(beforeSave.chain)).toEqual([]);
+
+        await page.getByTestId('cen-ai-extract').click();
+        await expect(page.getByTestId('cen-detail-notice')).toContainText(/AI 建议已载入|AI suggestion loaded/);
+        await expect(page.getByTestId('cen-chain-input')).toHaveCount(2);
+        await expect(page.getByTestId('cen-chain-input').first()).toHaveValue(`根因：${marker}`);
+        expect(JSON.parse((await scenario.db.cenTrace.findUniqueOrThrow({ where: { id: beforeSave.id } })).chain)).toEqual([]);
+
+        await page.getByTestId('cen-save').click();
+        await expect(page.getByTestId('cen-detail-notice')).toContainText(/已保存|Saved/);
+        const model = await scenario.model();
+        expect(model.calls.filter((call) => call.operation === 'cen-extract')).toHaveLength(1);
+        const saved = await scenario.db.cenTrace.findUniqueOrThrow({ where: { id: beforeSave.id } });
+        expect(JSON.parse(saved.chain)).toEqual([
+            { id: 'c1', label: `根因：${marker}` },
+            { id: 'c2', label: `后果：${marker}` },
+        ]);
+        expect(saved.version).toBe(2);
+    } finally {
+        await scenario.db.cenTrace.deleteMany({ where: { userId: scenario.user.id, errorItemId: item.id } });
+    }
+});
