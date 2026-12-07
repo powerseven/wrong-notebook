@@ -8,6 +8,7 @@ import { batchDeleteSchema } from "@/lib/schemas/error-items";
 import { buildBatchResults } from "@/lib/error-list/batch-operation";
 import { getNotebookAccessSets, writableErrorItemWhere } from "@/lib/notebook-access";
 import { isAdmin } from "@/lib/auth-utils";
+import { deleteCenTracesForAuthorizedErrorItems } from "@/lib/cen/lifecycle";
 
 const logger = createLogger('api:error-items:batch-delete');
 
@@ -48,12 +49,15 @@ export const POST = withUser(async (req: Request, { user }: AuthenticatedContext
         // 执行删除
         let deletedCount = 0;
         if (ownedIds.length > 0) {
-            const result = await prisma.errorItem.deleteMany({
-                where: {
-                    id: { in: ownedIds },
-                },
+            await prisma.$transaction(async (tx) => {
+                const result = await tx.errorItem.deleteMany({
+                    where: {
+                        id: { in: ownedIds },
+                    },
+                });
+                deletedCount = result.count;
+                await deleteCenTracesForAuthorizedErrorItems(ownedIds, tx);
             });
-            deletedCount = result.count;
         }
 
         logger.info({ deletedCount, requestedCount: ids.length, failedCount: unauthorizedIds.length }, 'Batch delete completed');

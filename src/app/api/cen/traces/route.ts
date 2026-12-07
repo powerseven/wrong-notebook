@@ -29,8 +29,9 @@ export const POST = withUser(async (req: Request, { user }: AuthenticatedContext
     if (!parsed.success) return validationError("Invalid CEN trace", parsed.error.issues);
 
     try {
-        const trace = await createCenTrace(user.id, parsed.data);
-        return NextResponse.json({ trace }, { status: 201 });
+        const { trace, created } = await createCenTrace(user.id, parsed.data);
+        // 重复创建直接返回已有链路（200），不覆盖手工编辑结果
+        return NextResponse.json({ trace }, { status: created ? 201 : 200 });
     } catch (error) {
         if (error instanceof CenNotFoundError) return notFound("Error item not found");
         if (error instanceof CenValidationError) return validationError(error.message);

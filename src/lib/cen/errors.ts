@@ -27,3 +27,8 @@ export class CenValidationError extends Error {
         this.name = "CenValidationError";
     }
 }
+
+/** Prisma 唯一约束冲突：P2002 不能泄漏成 500，由服务层转译为业务结果 */
+export function isUniqueConstraintError(error: unknown): boolean {
+    return typeof error === "object" && error !== null && "code" in error && (error as { code?: unknown }).code === "P2002";
+}

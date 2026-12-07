@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { internalError } from "@/lib/api-errors";
 import { notifyAiAccountUsersDeleted } from "@/lib/ai/account-provider";
 import { createLogger } from "@/lib/logger";
+import { deleteAllCenData } from "@/lib/cen/lifecycle";
 
 const logger = createLogger('api:admin:system-reset');
 
@@ -22,6 +23,8 @@ async function handlePost(_req: Request, { session }: AuthenticatedContext) {
 
         const deletedUserIds: string[] = [];
         await prisma.$transaction(async (tx) => {
+            // CEN 行无外键，先清理全部链路与关系，避免级联删除后残留
+            await deleteAllCenData(tx);
             await tx.practiceRecord.deleteMany({});
             await tx.practiceQuestion.deleteMany({});
             await tx.examPaper.deleteMany({});

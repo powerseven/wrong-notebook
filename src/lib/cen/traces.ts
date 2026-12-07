@@ -1,24 +1,20 @@
-/** CEN 链路的服务层：所有查询强制按 userId 过滤，API 路由只做 HTTP 适配。 */
+/** CEN 链路的服务层：按错题本共享关系判定访问权限，API 路由只做 HTTP 适配。 */
 import "server-only";
 
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { canReadCenErrorItem, canWriteCenErrorItem, getCenReadableErrorItemIds } from "./access";
 import { cenChainNodeSchema, createCenTraceSchema, updateCenTraceSchema } from "./schemas";
 import type { CreateCenTraceInput, UpdateCenTraceInput } from "./schemas";
 import { CEN_TAG_SET, MAX_CEN_CHAIN_NODES } from "./types";
 import type { CenTraceDto } from "./types";
-import { CenNotFoundError, CenVersionConflictError } from "./errors";
+import { CenForbiddenError, CenNotFoundError, CenVersionConflictError, isUniqueConstraintError } from "./errors";
 
 export type { CreateCenTraceInput, UpdateCenTraceInput };
 
 const MAX_LIST_TRACES = 500;
 
-function deserializeChain(raw: string) {
-    const parsed = z.array(cenChainNodeSchema).max(MAX_CEN_CHAIN_NODES).safeParse(JSON.parse(raw));
-    return parsed.success ? parsed.data : [];
-}
-
-function toDto(row: {
+type TraceRow = {
     id: string;
     userId: string;
     errorItemId: string;
@@ -27,7 +23,14 @@ function toDto(row: {
     version: number;
     createdAt: Date;
     updatedAt: Date;
-}): CenTraceDto {
+};
+
+function deserializeChain(raw: string) {
+    const parsed = z.array(cenChainNodeSchema).max(MAX_CEN_CHAIN_NODES).safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : [];
+}
+
+function toDto(row: TraceRow): CenTraceDto {
     let chain: CenTraceDto["chain"] = [];
     try {
         chain = deserializeChain(row.chain);
@@ -46,10 +49,29 @@ function toDto(row: {
     };
 }
 
+/** 读取详情前校验链路所属错题的可读性；无权限按不存在处理，避免探测他人 CEN 数据 */
+async function findReadableTrace(userId: string, id: string): Promise<TraceRow> {
+    const row = await prisma.cenTrace.findUnique({ where: { id } });
+    if (!row || !(await canReadCenErrorItem(userId, row.errorItemId))) throw new CenNotFoundError();
+    return row;
+}
+
+/** 修改链路要求错题本所有者或 edit 角色；read 成员只见不可改 */
+async function findWritableTrace(userId: string, id: string): Promise<TraceRow> {
+    const row = await findReadableTrace(userId, id);
+    if (!(await canWriteCenErrorItem(userId, row.errorItemId))) {
+        throw new CenForbiddenError("Only notebook owners and editors can modify CEN traces");
+    }
+    return row;
+}
+
 export async function listCenTraces(userId: string, filters: { errorItemId?: string; cenSet?: string } = {}): Promise<CenTraceDto[]> {
+    // 共享错题本中由其他成员创建的链路同样可见；仅看 userId 会漏掉这些题
+    const readableIds = await getCenReadableErrorItemIds(userId);
+    if (readableIds.length === 0) return [];
     const rows = await prisma.cenTrace.findMany({
         where: {
-            userId,
+            errorItemId: { in: readableIds },
             ...(filters.errorItemId ? { errorItemId: filters.errorItemId } : {}),
             ...(filters.cenSet ? { cenSet: filters.cenSet } : {}),
         },
@@ -60,33 +82,46 @@ export async function listCenTraces(userId: string, filters: { errorItemId?: str
 }
 
 export async function getCenTrace(userId: string, id: string): Promise<CenTraceDto> {
-    const row = await prisma.cenTrace.findFirst({ where: { id, userId } });
-    if (!row) throw new CenNotFoundError();
-    return toDto(row);
+    return toDto(await findReadableTrace(userId, id));
 }
 
-/** 创建前确认错题属于当前用户；没有外键时由服务层承担归属校验 */
-export async function createCenTrace(userId: string, input: CreateCenTraceInput): Promise<CenTraceDto> {
+/**
+ * 为可写的错题创建链路。同一 (userId, errorItemId, cenSet) 已存在时返回原链路且不改动内容，
+ * 避免保存重复题时覆盖用户手工编辑过的根因链。
+ */
+export async function createCenTrace(userId: string, input: CreateCenTraceInput): Promise<{ trace: CenTraceDto; created: boolean }> {
     const parsed = createCenTraceSchema.parse(input);
-    const owned = await prisma.errorItem.findFirst({ where: { id: parsed.errorItemId, userId }, select: { id: true } });
-    if (!owned) throw new CenNotFoundError("Error item not found");
+    if (!(await canWriteCenErrorItem(userId, parsed.errorItemId))) throw new CenNotFoundError("Error item not found");
 
-    const row = await prisma.cenTrace.create({
-        data: {
-            userId,
-            errorItemId: parsed.errorItemId,
-            cenSet: parsed.cenSet ?? CEN_TAG_SET,
-            chain: JSON.stringify(parsed.chain),
-            version: 1,
-        },
-    });
-    return toDto(row);
+    const cenSet = parsed.cenSet ?? CEN_TAG_SET;
+    const where = { userId_errorItemId_cenSet: { userId, errorItemId: parsed.errorItemId, cenSet } };
+    const existing = await prisma.cenTrace.findUnique({ where });
+    if (existing) return { trace: toDto(existing), created: false };
+
+    try {
+        const row = await prisma.cenTrace.create({
+            data: {
+                userId,
+                errorItemId: parsed.errorItemId,
+                cenSet,
+                chain: JSON.stringify(parsed.chain),
+                version: 1,
+            },
+        });
+        return { trace: toDto(row), created: true };
+    } catch (error) {
+        // 并发创建撞唯一约束时返回已落库的链路，不把 P2002 泄漏成 500
+        if (!isUniqueConstraintError(error)) throw error;
+        const raced = await prisma.cenTrace.findUniqueOrThrow({ where });
+        return { trace: toDto(raced), created: false };
+    }
 }
 
 export async function updateCenTrace(userId: string, id: string, input: UpdateCenTraceInput): Promise<CenTraceDto> {
     const parsed = updateCenTraceSchema.parse(input);
+    await findWritableTrace(userId, id);
     const row = await prisma.$transaction(async (tx) => {
-        const existing = await tx.cenTrace.findFirst({ where: { id, userId } });
+        const existing = await tx.cenTrace.findUnique({ where: { id } });
         if (!existing) throw new CenNotFoundError();
         if (existing.version !== parsed.version) throw new CenVersionConflictError(existing.version);
         return tx.cenTrace.update({
@@ -98,6 +133,7 @@ export async function updateCenTrace(userId: string, id: string, input: UpdateCe
 }
 
 export async function deleteCenTrace(userId: string, id: string): Promise<boolean> {
-    const result = await prisma.cenTrace.deleteMany({ where: { id, userId } });
+    await findWritableTrace(userId, id);
+    const result = await prisma.cenTrace.deleteMany({ where: { id } });
     return result.count > 0;
 }

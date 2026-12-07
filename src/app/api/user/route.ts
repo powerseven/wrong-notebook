@@ -15,6 +15,7 @@ import { THEME_PREFERENCES } from "@/lib/theme";
 import { GRADE_RECOGNITION_MODES } from "@/lib/question/question-grade";
 import { GRADE_SEMESTERS } from "@/lib/grade-options";
 import { MOBILE_NAV_FOURTH_OPTIONS } from "@/lib/mobile-nav";
+import { deleteCenDataForUser } from "@/lib/cen/lifecycle";
 
 const logger = createLogger('api:user');
 
@@ -232,7 +233,11 @@ async function handleDelete(req: Request, { user, session }: AuthenticatedContex
         return badRequest("Incorrect password");
     }
 
-    await prisma.user.delete({ where: { id: user.id } });
+    // CEN 行没有外键，注销时在同一事务内清理，避免残留孤儿链路与关系
+    await prisma.$transaction(async (tx) => {
+        await deleteCenDataForUser(user.id, tx);
+        await tx.user.delete({ where: { id: user.id } });
+    });
     logger.info({ userId: user.id }, 'User deleted own account');
     await notifyAiAccountUsersDeleted([user.id]);
 

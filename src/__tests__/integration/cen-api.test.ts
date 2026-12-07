@@ -130,4 +130,31 @@ describe('CEN API', () => {
         })).status).toBe(404);
         expect(await database.cenRelation.count()).toBe(1);
     });
+
+    it('重复创建返回已有链路，且不覆盖手工编辑过的根因链', async () => {
+        const body = { errorItemId: 'item-user-1', chain: [{ id: 'c1', label: '符号错误' }] };
+        const first = await CREATE_TRACE(jsonRequest('/api/cen/traces', 'POST', body));
+        expect(first.status).toBe(201);
+        const { trace } = await first.json() as { trace: { id: string; chain: { label: string }[] } };
+
+        const duplicate = await CREATE_TRACE(jsonRequest('/api/cen/traces', 'POST', {
+            errorItemId: 'item-user-1', chain: [{ id: 'c1', label: '另写一份' }],
+        }));
+        expect(duplicate.status).toBe(200);
+        expect((await duplicate.json() as { trace: { id: string; chain: { label: string }[] } }).trace).toMatchObject({
+            id: trace.id, chain: [{ label: '符号错误' }],
+        });
+        expect(await database.cenTrace.count({ where: { errorItemId: 'item-user-1' } })).toBe(1);
+
+        const edited = await UPDATE_TRACE(jsonRequest('/api/cen/traces/' + trace.id, 'PUT', {
+            version: 1, chain: [{ id: 'c1', label: '人工整理' }],
+        }), { params: Promise.resolve({ id: trace.id }) });
+        expect(edited.status).toBe(200);
+
+        const third = await CREATE_TRACE(jsonRequest('/api/cen/traces', 'POST', body));
+        expect(third.status).toBe(200);
+        const stored = await database.cenTrace.findUniqueOrThrow({ where: { id: trace.id } });
+        expect(JSON.parse(stored.chain)).toEqual([{ id: 'c1', label: '人工整理' }]);
+        expect(stored.version).toBe(2);
+    });
 });

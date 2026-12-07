@@ -1,5 +1,5 @@
 // @vitest-environment node
-/** CEN 保存钩子（真实 SQLite）：新题生成链路、重复题更新同一链路、空备注不覆盖人工编辑。 */
+/** CEN 保存钩子（真实 SQLite）：新题生成链路、重复题保留原链路、空备注不覆盖人工编辑。 */
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -84,7 +84,7 @@ describe('CEN 题目保存钩子', () => {
         ]);
     });
 
-    it('重复题更新同一条链路并递增 version', async () => {
+    it('重复题保留已有链路，不覆盖也不递增 version', async () => {
         const first = await SAVE_QUESTION(saveRequest({ mistakeAnalysis: '根因：公式记错' }));
         expect(first.status).toBe(201);
         const second = await SAVE_QUESTION(saveRequest({ mistakeAnalysis: '根因：审题不清' }));
@@ -92,8 +92,23 @@ describe('CEN 题目保存钩子', () => {
 
         const traces = await database.cenTrace.findMany({ where: { userId: 'user-1' } });
         expect(traces).toHaveLength(1);
-        expect(traces[0].version).toBe(2);
-        expect(JSON.parse(traces[0].chain)).toEqual([{ id: 'c1', label: '审题不清' }]);
+        expect(traces[0].version).toBe(1);
+        expect(JSON.parse(traces[0].chain)).toEqual([{ id: 'c1', label: '公式记错' }]);
+    });
+
+    it('人工编辑过的链路即使重复题带新备注也不被覆盖', async () => {
+        const first = await SAVE_QUESTION(saveRequest({ mistakeAnalysis: '根因：公式记错' }));
+        const { id } = await first.json() as { id: string };
+        const trace = await database.cenTrace.findFirstOrThrow({ where: { errorItemId: id } });
+        await database.cenTrace.update({
+            where: { id: trace.id },
+            data: { chain: JSON.stringify([{ id: 'c1', label: '人工整理' }]) },
+        });
+
+        await SAVE_QUESTION(saveRequest({ mistakeAnalysis: '根因：审题不清' }));
+        const after = await database.cenTrace.findUniqueOrThrow({ where: { id: trace.id } });
+        expect(JSON.parse(after.chain)).toEqual([{ id: 'c1', label: '人工整理' }]);
+        expect(after.version).toBe(1);
     });
 
     it('空 mistakeAnalysis 不创建链路，也不覆盖已有人工编辑', async () => {

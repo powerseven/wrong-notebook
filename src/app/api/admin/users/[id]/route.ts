@@ -7,6 +7,7 @@ import { badRequest, notFound, internalError } from "@/lib/api-errors"
 import { notifyAiAccountUsersDeleted } from "@/lib/ai/account-provider"
 import { createLogger } from "@/lib/logger"
 import { adminUserUpdateSchema } from "@/lib/schemas/admin"
+import { deleteCenDataForUser } from "@/lib/cen/lifecycle"
 
 const logger = createLogger('api:admin:users:id');
 
@@ -102,11 +103,15 @@ async function handleDelete(_req: Request, { session, params }: RouteContext & A
             }
         }
 
-        const user = await prisma.user.delete({
-            where: {
-                id
-            },
-            select: PUBLIC_USER_SELECT,
+        // 用户删除与 CEN 数据清理放在同一事务，避免无外键的 CEN 行残留
+        const user = await prisma.$transaction(async (tx) => {
+            await deleteCenDataForUser(id, tx)
+            return tx.user.delete({
+                where: {
+                    id
+                },
+                select: PUBLIC_USER_SELECT,
+            })
         })
         await notifyAiAccountUsersDeleted([user.id])
 

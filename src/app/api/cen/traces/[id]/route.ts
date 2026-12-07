@@ -4,10 +4,10 @@
 import { NextResponse } from "next/server";
 import { withUser } from "@/lib/api-handler";
 import type { AuthenticatedContext } from "@/lib/api-handler";
-import { badRequest, conflict, notFound, validationError } from "@/lib/api-errors";
+import { badRequest, conflict, forbidden, notFound, validationError } from "@/lib/api-errors";
 import { deleteCenTrace, getCenTrace, updateCenTrace } from "@/lib/cen/traces";
 import { updateCenTraceSchema } from "@/lib/cen/schemas";
-import { CenNotFoundError, CenVersionConflictError } from "@/lib/cen/errors";
+import { CenForbiddenError, CenNotFoundError, CenVersionConflictError } from "@/lib/cen/errors";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -36,6 +36,7 @@ export const PUT = withUser(async (req: Request, { user, params }: Authenticated
         return NextResponse.json({ trace: await updateCenTrace(user.id, id, parsed.data) });
     } catch (error) {
         if (error instanceof CenNotFoundError) return notFound("CEN trace not found");
+        if (error instanceof CenForbiddenError) return forbidden("Only notebook owners and editors can modify CEN traces");
         if (error instanceof CenVersionConflictError) {
             return conflict(`Trace was updated by another edit; current version is ${error.currentVersion}`);
         }
@@ -45,7 +46,13 @@ export const PUT = withUser(async (req: Request, { user, params }: Authenticated
 
 export const DELETE = withUser(async (_req: Request, { user, params }: AuthenticatedContext & RouteContext) => {
     const { id } = await params;
-    const deleted = await deleteCenTrace(user.id, id);
-    if (!deleted) return notFound("CEN trace not found");
-    return NextResponse.json({ success: true });
+    try {
+        const deleted = await deleteCenTrace(user.id, id);
+        if (!deleted) return notFound("CEN trace not found");
+        return NextResponse.json({ success: true });
+    } catch (error) {
+        if (error instanceof CenNotFoundError) return notFound("CEN trace not found");
+        if (error instanceof CenForbiddenError) return forbidden("Only notebook owners and editors can modify CEN traces");
+        throw error;
+    }
 });

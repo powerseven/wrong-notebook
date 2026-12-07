@@ -19,6 +19,11 @@ const mocks = vi.hoisted(() => ({
     mockPrismaErrorItem: {
         deleteMany: vi.fn(),
         updateMany: vi.fn(),
+        findMany: vi.fn(async () => []),
+    },
+    mockPrismaCenTrace: {
+        findMany: vi.fn(async () => []),
+        deleteMany: vi.fn(async () => ({ count: 0 })),
     },
     scheduleMasteryEvaluation: vi.fn(),
     mockPrismaSubject: {
@@ -41,9 +46,11 @@ vi.mock('@/lib/prisma', () => ({
         practiceRecord: mocks.mockPrismaPracticeRecord,
         errorItem: mocks.mockPrismaErrorItem,
         subject: mocks.mockPrismaSubject,
+        cenTrace: mocks.mockPrismaCenTrace,
         $transaction: vi.fn(async (callback: (client: unknown) => Promise<unknown>) => callback({
             practiceRecord: mocks.mockPrismaPracticeRecord,
             errorItem: mocks.mockPrismaErrorItem,
+            cenTrace: mocks.mockPrismaCenTrace,
         })),
     },
 }));

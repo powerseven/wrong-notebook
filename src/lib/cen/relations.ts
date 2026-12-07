@@ -32,11 +32,13 @@ function toDto(row: {
 
 export async function listCenRelations(
     userId: string,
-    filters: { cenSet?: string; kind?: "root-cause" | "prerequisite"; tagId?: string } = {},
+    filters: { cenSet?: string; kind?: "root-cause" | "prerequisite"; tagId?: string; userIds?: string[] } = {},
 ): Promise<CenRelationDto[]> {
+    // 默认只读自己的关系；传入 notebookId 时才由路由加入当前用户可访问的共享错题本所有者
+    const userIds = filters.userIds ?? [userId];
     const rows = await prisma.cenRelation.findMany({
         where: {
-            userId,
+            userId: userIds.length === 1 ? userIds[0] : { in: userIds },
             ...(filters.cenSet ? { cenSet: filters.cenSet } : {}),
             ...(filters.kind ? { kind: filters.kind } : {}),
             ...(filters.tagId ? { OR: [{ fromTagId: filters.tagId }, { toTagId: filters.tagId }] } : {}),
