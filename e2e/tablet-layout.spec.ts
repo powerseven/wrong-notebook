@@ -20,7 +20,7 @@ async function loginAdmin(page: Page) {
 
 test.use({ viewport: { width: 768, height: 1024 } });
 
-test('平板竖屏顶部 7 个导航入口、设置页签与筛选行均可达且不截断', async ({ page, scenario }) => {
+test('平板竖屏顶部 8 个导航入口、设置页签与筛选行均可达且不截断', async ({ page, scenario }) => {
     test.setTimeout(90000);
     await loginAdmin(page);
     for (const viewport of tabletViewports) {
@@ -29,7 +29,7 @@ test('平板竖屏顶部 7 个导航入口、设置页签与筛选行均可达�
         const topNav = page.locator('header nav');
         await expect(topNav).toBeVisible();
         const navLinks = topNav.locator('a');
-        await expect(navLinks).toHaveCount(7);
+        await expect(navLinks).toHaveCount(8);
         for (const link of await navLinks.all()) {
             await expect(link).toBeVisible();
             const box = await link.boundingBox();

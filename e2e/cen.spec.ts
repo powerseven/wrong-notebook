@@ -8,6 +8,7 @@ test('[E2E-CEN01] /cen 建链路、编辑根因节点并生成关系图', async 
     const item = await scenario.item('C');
     const fromLabel = `根因${scenario.marker}`;
     const toLabel = `影响${scenario.marker}`;
+    const boundLabel = `绑定${scenario.marker}`;
 
     try {
         await scenario.login(page);
@@ -23,6 +24,10 @@ test('[E2E-CEN01] /cen 建链路、编辑根因节点并生成关系图', async 
         await expect(page).toHaveURL(/\/cen\/[^/]+/);
         await page.getByTestId('cen-add-node').click();
         await page.getByTestId('cen-chain-input').first().fill(fromLabel);
+        await page.getByTestId('cen-chain-tag').first().selectOption('__create__');
+        await page.getByTestId('cen-chain-tag-new').first().fill(boundLabel);
+        await page.getByTestId('cen-chain-tag-create').first().click();
+        await expect(page.getByTestId('cen-chain-tag').first().locator('option:checked')).toContainText(boundLabel);
         await page.getByTestId('cen-save').click();
         await expect(page.getByTestId('cen-detail-notice')).toContainText(/已保存|Saved/);
         await expect(page.getByTestId('cen-chain-input').first()).toHaveValue(fromLabel);
@@ -36,7 +41,8 @@ test('[E2E-CEN01] /cen 建链路、编辑根因节点并生成关系图', async 
         await expect(page.getByTestId('cen-relation-list')).toContainText(toLabel);
 
         const trace = await scenario.db.cenTrace.findFirstOrThrow({ where: { userId: scenario.user.id, errorItemId: item.id } });
-        expect(JSON.parse(trace.chain)).toEqual([{ id: 'c1', label: fromLabel }]);
+        const boundTag = await scenario.db.knowledgeTag.findFirstOrThrow({ where: { name: boundLabel, tagSet: 'cen', userId: scenario.user.id } });
+        expect(JSON.parse(trace.chain)).toEqual([{ id: 'c1', label: fromLabel, tagId: boundTag.id }]);
         expect(trace.version).toBe(2);
         const relation = await scenario.db.cenRelation.findFirstOrThrow({ where: { userId: scenario.user.id } });
         const from = await scenario.db.knowledgeTag.findFirstOrThrow({ where: { name: fromLabel, tagSet: 'cen' } });
@@ -45,5 +51,6 @@ test('[E2E-CEN01] /cen 建链路、编辑根因节点并生成关系图', async 
     } finally {
         await scenario.db.cenRelation.deleteMany({ where: { userId: scenario.user.id } });
         await scenario.db.cenTrace.deleteMany({ where: { userId: scenario.user.id } });
+        await scenario.db.knowledgeTag.deleteMany({ where: { userId: scenario.user.id, tagSet: 'cen' } });
     }
 });

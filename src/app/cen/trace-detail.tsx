@@ -8,8 +8,9 @@ import { useLanguage } from "@/contexts/LanguageContext";
 import { apiClient, ApiError } from "@/lib/api-client";
 import { frontendLogger } from "@/lib/frontend-logger";
 import { usePageTitle } from "@/lib/page-title";
-import type { CenChainNode, CenTraceDto } from "@/lib/cen/types";
+import type { CenChainNode, CenTagDto, CenTraceDto } from "@/lib/cen/types";
 import { MAX_CEN_CHAIN_NODES } from "@/lib/cen/types";
+import { CenNodeTagPicker } from "./node-tag-picker";
 
 interface CenTraceDetailProps {
     id: string;
@@ -29,6 +30,7 @@ export function CenTraceDetail({ id }: CenTraceDetailProps) {
     usePageTitle(t.cen.detailTitle);
     const [trace, setTrace] = useState<CenTraceDto | null>(null);
     const [nodes, setNodes] = useState<CenChainNode[]>([]);
+    const [tags, setTags] = useState<CenTagDto[]>([]);
     const [loading, setLoading] = useState(true);
     const [notice, setNotice] = useState("");
     const [saving, setSaving] = useState(false);
@@ -36,9 +38,13 @@ export function CenTraceDetail({ id }: CenTraceDetailProps) {
     const load = useCallback(async () => {
         setLoading(true);
         try {
-            const data = await apiClient.get<{ trace: CenTraceDto }>(`/api/cen/traces/${encodeURIComponent(id)}`);
+            const [data, tagData] = await Promise.all([
+                apiClient.get<{ trace: CenTraceDto }>(`/api/cen/traces/${encodeURIComponent(id)}`),
+                apiClient.get<{ tags: CenTagDto[] }>("/api/cen/tags"),
+            ]);
             setTrace(data.trace);
             setNodes(data.trace.chain);
+            setTags(tagData.tags);
         } catch (error) {
             frontendLogger.error("[CEN]", "Failed to load trace", { error });
             setNotice(t.cen.notFound);
@@ -60,6 +66,14 @@ export function CenTraceDetail({ id }: CenTraceDetailProps) {
             [next[index], next[target]] = [next[target], next[index]];
             return next;
         });
+    };
+
+    const bindTag = (nodeId: string, tagId: string | undefined): void => {
+        setNodes((current) => current.map((node) => (node.id === nodeId ? { ...node, tagId } : node)));
+    };
+
+    const handleTagCreated = (tag: CenTagDto): void => {
+        setTags((current) => [...current.filter((item) => item.id !== tag.id), tag].sort((a, b) => a.name.localeCompare(b.name)));
     };
 
     const save = async (): Promise<void> => {
@@ -97,6 +111,7 @@ export function CenTraceDetail({ id }: CenTraceDetailProps) {
                             {t.cen.errorItem}: {trace.errorItemId} · {t.cen.chainVersion}: {trace.version}
                         </p>
                         <h2 className="text-lg font-semibold">{t.cen.chainTitle}</h2>
+                        <p className="text-xs text-muted-foreground">{t.cen.chainHint}</p>
                         {nodes.length === 0 && <p className="text-sm text-muted-foreground">{t.cen.chainEmpty}</p>}
                         <ol className="space-y-2" data-testid="cen-chain">
                             {nodes.map((node, index) => (
@@ -111,6 +126,13 @@ export function CenTraceDetail({ id }: CenTraceDetailProps) {
                                             const label = event.target.value;
                                             setNodes((current) => current.map((item) => item.id === node.id ? { ...item, label } : item));
                                         }}
+                                    />
+                                    <CenNodeTagPicker
+                                        index={index + 1}
+                                        tagId={node.tagId}
+                                        tags={tags}
+                                        onBind={(tagId) => bindTag(node.id, tagId)}
+                                        onCreated={handleTagCreated}
                                     />
                                     <Button type="button" variant="outline" size="sm" onClick={() => move(index, -1)} disabled={index === 0}>
                                         ↑ <span className="sr-only">{t.cen.moveUp}</span>

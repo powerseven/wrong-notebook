@@ -232,7 +232,7 @@ async function* streamBackupData(source: BackupStreamSource): AsyncGenerator<str
     yield `,"paperGroups":${JSON.stringify(source.paperGroups)}`;
     yield `,"customQuestionTypes":${JSON.stringify(source.customQuestionTypes)}`;
 
-    // version 32 起：CEN 根因链与关系随备份导出（旧版导入端会忽略这两个字段）
+    // version 32 起：CEN 根因链与关系随备份导出；version 33 起 chain 节点可带可选 tagId（旧版导入端按可选字段忽略）
     yield `,"cenTraces":[`;
     first = true;
     for await (const batch of paginate((cursor) => prisma.cenTrace.findMany({

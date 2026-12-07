@@ -13,6 +13,8 @@ export interface CenChainNode {
     id: string;
     /** 展示文本 */
     label: string;
+    /** 可选：绑定到 tagSet='cen' 的 KnowledgeTag ID；旧备份没有此字段 */
+    tagId?: string;
 }
 
 /** 链路 JSON 的最大节点数，防止 mistakeAnalysis 超长文本产生巨型 JSON */
@@ -32,6 +34,16 @@ export interface CenTraceDto {
     version: number;
     createdAt: string;
     updatedAt: string;
+}
+
+/** API 返回的 CEN 标签；count 为关系与链路引用的合计使用次数 */
+export interface CenTagDto {
+    id: string;
+    name: string;
+    subject: string;
+    count: number;
+    relationCount: number;
+    traceCount: number;
 }
 
 /** API 返回的关系 */

@@ -67,10 +67,21 @@ export interface CenBackupImportContext {
     cenRelations: readonly ImportedBackupCenRelation[] | undefined;
 }
 
-function parseChain(raw: string): string | null {
+function parseChain(
+    raw: string,
+    tagIdMap: ReadonlyMap<string, string>,
+    systemTagIdMap: ReadonlyMap<string, string>,
+): string | null {
     try {
         const parsed = z.array(cenChainNodeSchema).max(20).safeParse(JSON.parse(raw));
-        return parsed.success ? JSON.stringify(parsed.data) : null;
+        if (!parsed.success) return null;
+        // 节点 tagId 是用户标签 ID：导入时跟随 customTags 一起重映射；映射不到则退化为纯文本节点
+        const chain = parsed.data.map((node) => {
+            if (!node.tagId) return node;
+            const mapped = tagIdMap.get(node.tagId) ?? systemTagIdMap.get(node.tagId);
+            return mapped ? { ...node, tagId: mapped } : { ...node, tagId: undefined };
+        });
+        return JSON.stringify(chain);
     } catch {
         return null;
     }
@@ -91,7 +102,7 @@ export async function importCenBackup(ctx: CenBackupImportContext): Promise<{ tr
         // 重复题映射到原题的新 ID；映射不到的题（如备份被裁剪）跳过，避免产生孤儿链
         const errorItemId = ctx.errorItemIdMap.get(row.errorItemId);
         if (!errorItemId) continue;
-        const chain = parseChain(row.chain);
+        const chain = parseChain(row.chain, ctx.tagIdMap, ctx.systemTagIdMap);
         if (!chain) continue;
         const userId = targetUserId(row.userId);
         const where = {

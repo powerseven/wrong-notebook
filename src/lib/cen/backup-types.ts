@@ -7,7 +7,7 @@ export const MAX_BACKUP_CEN_RELATIONS = 20000;
 /** 单条链 JSON 文本上限，与 20 个节点 × 200 字留有余量 */
 export const MAX_BACKUP_CEN_CHAIN_LENGTH = 10000;
 
-/** 备份文件中的 CEN 链路；chain 为 JSON 文本，日期为 ISO 字符串或 Date */
+/** 备份文件中的 CEN 链路；chain 为 JSON 文本（version 33 起节点可含可选 tagId），日期为 ISO 字符串或 Date */
 export interface BackupCenTrace {
     id: string;
     userId: string;

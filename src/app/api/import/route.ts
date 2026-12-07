@@ -79,7 +79,8 @@ export const POST = withUser(async (req: Request, { user, session }: Authenticat
 
         const normalized = normalizeBackupForImport(body, body.user.email === user.email);
 
-        // CEN 是 fork 自有数据：事务前清洗两端数组，非法行在写库阶段直接跳过，不影响核心数据导入
+        // CEN 是 fork 自有数据：事务前清洗两端数组，非法行在写库阶段直接跳过，不影响核心数据导入；
+        // chain 节点的 tagId 为可选字段，旧版备份没有时按纯文本节点导入
         prepareCenBackupForImport(normalized.data);
 
         // 按目标防重复：同一用户同一时刻只允许一个数据导入任务（reserve 失败返回 409，不写库）

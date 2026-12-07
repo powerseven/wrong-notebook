@@ -2,6 +2,7 @@
 
 > 本文是 fork 自有功能的边界说明。上游错题本的知识点树、AI 提示词、exam/practice 业务逻辑均不改动；
 > 所有新逻辑位于 `src/lib/cen/**`、`src/app/cen/**`、`src/app/api/cen/**`、`src/__tests__/**/*cen*`。
+> 上游文件仅接受 i18n 文案与备份版本号的最小增量（见第 4 节）。
 
 ## 1. 数据边界
 
@@ -41,9 +42,32 @@ CEN（Cause–Effect Network）的「知识点」复用上游 `KnowledgeTag` 表
 `src/lib/cen/save-hook.ts` 通过上游 `registerQuestionSaveHook` 注册（见 `doc/FORK_EXTENSION_POINTS.md`「题目保存钩子」）。
 钩子在错题写入的**同一事务**内运行，只做本地数据库写入：
 
-1. 读取 `event.input.mistakeAnalysis`，用确定性规则解析成 `[{ id, label }]`（中文/英文标签、编号或列表符号；无网络、无 AI）。
-2. 有内容时用 `upsert` 写入 `CenTrace`（重复题事件指向原题 ID，因此会更新原题的链路；空内容不覆盖已有链路）。
-3. 解析函数 `parseRootCauseChain` 为纯函数，单测覆盖。
+1. 读取 `event.input.mistakeAnalysis`，用确定性规则解析成 `[{ id, label, tagId? }]`（中文/英文标签、编号或列表符号；无网络、无 AI）。
+2. 有内容时写入 `CenTrace`（已有链路一律跳过，重复题事件不会覆盖人工编辑；空内容同样不覆盖）。
+3. 仅在首次建链且开启 `materializeGraph`（默认开启）时，把节点按名字幂等物化为 `tagSet='cen'` 标签，
+   把 `tagId` 写回链节点，并把相邻节点连成 `root-cause` 边（复用 `relations.ts` 的事务内函数）。
+4. 解析函数 `parseRootCauseChain` 为纯函数，单测覆盖。
+
+### 1.4 用户备注写法（多节点链）
+
+错因分析备注不必写成清单。解析器按**换行**与 `。；！？` 断句，并在逗号后的因果/顺序词处再切一刀，
+因此下面这段真实中文叙述会产生 4 个节点：
+
+```text
+这次我第一步把公式记错了，导致后面符号写反；其次单位换算也没做，因此结果偏大。
+```
+
+识别的写法包括：
+
+- 显式标签（`根因：`、`原因：`、`原因 1 ...`、`Root cause:`），冒号后的内容成为节点，标签前缀会被剥掉；`原因` 的冒号可以省略。
+- 列表/编号（`1.`、`1、`、`（1）`、`（一）`、`①`、`-`）。
+- 顺序与因果连接词（`首先`、`其次`、`最后`、`第一步`、`导致`、`后果`、`所以`、`因此`）——连接词文本保留，便于看出因果方向。
+- **没有任何标签的散文同样保留为节点**，一句一个，不再被丢弃或截断到同一行。超过 20 个节点时按顺序取前 20 个；
+  单句超过 200 字时在句末边界或 199 字处加 `…`，不会砍在句子中间。
+
+节点可进一步在 `/cen/[id]` 页面用「绑定知识点」选择器关联已有 CEN 标签，或就地新建并绑定；
+保存链路时 `tagId` 与 `chain` 一起按 `version` 乐观锁写回。标签改名/删除不会改写节点文本，
+删除标签会清掉对应关系与链上的 `tagId`，但保留人工编辑过的文字。
 
 注册点：`src/instrumentation.ts` 的 Node.js 启动分支中调用 `registerCenQuestionSaveHook()`（见该文件 CEN 注释行）。
 这样无需修改 `src/lib/question/question-save.ts`。测试直接调用注册函数，不依赖 instrumentation 启动。
@@ -53,8 +77,10 @@ CEN（Cause–Effect Network）的「知识点」复用上游 `KnowledgeTag` 表
 - `/cen`：按用户列出链路，可跳转到详情与关系图。
 - `/cen/[id]`：编辑根因链（增删、改名、重排），保存时带上 version。
 - `/cen/graph`：把 `CenRelation` 按 kind 组装为嵌套列表树（无额外图表依赖），支持选择根节点与 kind；环由遍历函数安全跳过。
-- API：`/api/cen/traces`（GET/POST）、`/api/cen/traces/[id]`（GET/PUT/DELETE）、`/api/cen/relations`（GET/POST）、`/api/cen/relations/[id]`（DELETE）。
-  全部经 `withUser`，所有查询带 `userId`（关系创建时按需创建 `tagSet='cen'` 的KnowledgeTag）。
+- API：`/api/cen/traces`（GET/POST）、`/api/cen/traces/[id]`（GET/PUT/DELETE）、`/api/cen/relations`（GET/POST）、`/api/cen/relations/[id]`（DELETE）、`/api/cen/tags`（GET/POST）、`/api/cen/tags/[id]`（PATCH/DELETE）。
+  全部经 `withUser`，所有查询带 `userId`（关系创建时按需创建 `tagSet='cen'` 的 KnowledgeTag）。
+  标签 GET 附带 `count` / `relationCount` / `traceCount`（关系与链路引用次数）；POST 重名时幂等返回原标签；PATCH/DELETE 仅限本人 CEN 标签。
+  写链路时节点 `tagId` 必须指向链路所有者本人的 CEN 标签，否则返回 400。
 
 导航：采用 `src/lib/app-navigation.ts` 中 `NAV_ITEMS` 的**单行新增**（`{ key: "cen", href: "/cen", ... }`）。
 `APP_SHELL_EXTENSION` 插槽虽可不动上游文件，但需要构建期环境变量才能在普通 dev/build 生效；
@@ -62,15 +88,19 @@ CEN（Cause–Effect Network）的「知识点」复用上游 `KnowledgeTag` 表
 
 ## 3. 备份同步
 
-按 `AGENTS.md`「导入导出同步」执行，`BACKUP_VERSION` 由 31 升到 32：
+按 `AGENTS.md`「导入导出同步」执行：首个切片把 `BACKUP_VERSION` 由 31 升到 32（新增 CEN 数组）；
+本次链节点新增可选 `tagId`，属于备份负载结构变化，**再升到 33**。即使链以 JSON 字符串存储、旧版导入端
+会因 zod 不识别该字段而自动忽略，仍按规范升版并在导出/导入注释和测试中同步。旧备份（version ≤ 32）没有
+`tagId` 时按纯文本节点导入；导入时 `tagId` 跟随 customTags 的 ID 映射重映射，映射不到则去掉绑定保留文本。
 
-- `src/lib/backup/format.ts`：新增 `BackupCenTrace` / `BackupCenRelation` 类型、顶层可选数组、导入侧类型和 `parseBackupFile` 顶层数量/结构校验；CEN 数据版本常量独立放在 `src/lib/cen/backup-types.ts`，不占用上游版本位。
+- `src/lib/backup/format.ts`：新增 `BackupCenTrace` / `BackupCenRelation` 类型、顶层可选数组、导入侧类型和 `parseBackupFile` 顶层数量/结构校验；版本号 33。CEN 数据版本常量独立放在 `src/lib/cen/backup-types.ts`，不占用上游版本位。
 - `src/app/api/export/route.ts`：按用户导出 `cenTraces` / `cenRelations`（与个人备份的错题归属一致；共享错题本里别人录入的题不导出其 CEN 链路）。
-- `src/app/api/import/route.ts`：在事务前用 `prepareCenBackupForImport` 清洗 CEN 数组（非法链 JSON 与超限字段直接丢弃）。
+- `src/app/api/import/route.ts`：在事务前用 `prepareCenBackupForImport` 清洗 CEN 数组（非法链 JSON 与超限字段直接丢弃）；`tagId` 为可选字段，旧版备份缺省时按纯文本节点导入。
 - `src/lib/backup/import-writer/{types,index}.ts`：**最小增量**——统计字段、上下文传入，事务内调用 fork 自有 `importCenBackup`；
   该函数用 `errorItemIdMap` / `tagIdMap` / `systemTagIdMap` 把旧 ID 换成新 ID，重复导入按唯一键 upsert。
   没有这些增量就无法在现有事务内拿到 ID 映射；除此之外不改动任何 upstream 写入器。
-- `src/__tests__/integration/data-backup.test.ts`：版本号断言改为 32，并在原有真实 SQLite 往返测试中验证 CEN 行与 ID 重映射。
+- `src/app/api/export/route.ts`：CEN 导出注释同步到版本 33（`chain` 文本本身就带可选 `tagId`，无需改序列化代码）。
+- `src/__tests__/integration/data-backup.test.ts`：版本号断言改为 33，并在真实 SQLite 往返测试中验证 CEN 行、`tagId` 重映射与旧版无绑定节点兼容。
 
 旧版备份（version < 32）缺 `cenTraces` / `cenRelations` 时视为空数组；导入不会因此失败。
 
@@ -83,12 +113,12 @@ CEN（Cause–Effect Network）的「知识点」复用上游 `KnowledgeTag` 表
 | `prisma/schema.prisma` | 末尾追加 `CenTrace`（670 行起）、`CenRelation`（686 行起） | 不改既有模型；冲突时保留上游其余部分并重新追加 |
 | `src/instrumentation.ts` | 7–9 行：注释 + 动态 import + 注册 | 题目保存钩子的唯一启动入口 |
 | `src/lib/app-navigation.ts` | 2 行补 `GitBranch` 图标、34 行 `NAV_ITEMS` 新增 1 项 | 页面入口 |
-| `src/lib/i18n/zh.ts`、`en.ts` | 各在 185 行加 `nav.cen`、189 行起加 `cen` 文案节 | 中英 key 必须一致 |
-| `src/lib/backup/format.ts` | 3、28、348、415、549、582、618 行等：版本 32、CEN 类型与校验 | AGENTS.md 强制同步 |
-| `src/app/api/export/route.ts` | 35、90–91、236–265、313–314 行：导出两表与计数 | AGENTS.md 强制同步 |
-| `src/app/api/import/route.ts` | 15、83 行：导入前清洗 CEN 数组 | AGENTS.md 强制同步 |
+| `src/lib/i18n/zh.ts`、`en.ts` | 首个切片各加 `nav.cen` 与 `cen.*`；本次新增 `chainHint`、`nodeTag`、`tagUnbound`、`tagCreate`、`tagCreatePlaceholder`、`tagCreateFailed`（中英同 key） | 多节点备注说明与标签选择器文案 |
+| `src/lib/backup/format.ts` | 28 行版本 33；414/548 行注释标注 `tagId` | AGENTS.md 强制同步 |
+| `src/app/api/export/route.ts` | 235 行 CEN 导出注释升级到版本 33 | AGENTS.md 强制同步 |
+| `src/app/api/import/route.ts` | 83 行清洗注释补充 `tagId` 可选说明 | AGENTS.md 强制同步 |
 | `src/lib/backup/import-writer/types.ts`、`index.ts` | types 31–32、116–117 行；index 18、53–64 行 | 在既有事务内取得 ID 映射并统计 |
-| `src/__tests__/integration/data-backup.test.ts` | 94–100、129–130、286–288、330–377、1241 行：版本断言 + CEN 往返/旧版兼容 | AGENTS.md 强制同步 |
+| `src/__tests__/integration/data-backup.test.ts` | 三处版本断言 33、CEN 往返的 `tagId` 重映射与旧版无绑定节点 | AGENTS.md 强制同步 |
 | `src/__tests__/unit/app-navigation.test.ts` | 91–93、107 行：导航项数量与 key 更新 | 上游断言随新增导航项更新 |
 
 `README.md` / `README.en.md` / `doc/wiki` 未改：本次是 fork 私有功能，设计说明只放在 fork 自有文档 `doc/cen-root-cause-design.md`，避免额外上游文件冲突。
@@ -98,7 +128,7 @@ CEN（Cause–Effect Network）的「知识点」复用上游 `KnowledgeTag` 表
 
 ## 5. 验证
 
-- `npm run test:unit`：链路解析与关系遍历单测。
-- `npm run test:integration`：保存钩子（真实 SQLite 事务）、备份往返。
+- `npm run test:unit`：中文散文解析、关系遍历与标签 key 一致性单测。
+- `npm run test:integration`：保存钩子（真实 SQLite 事务，含标签物化与不覆盖保证）、API 标签 CRUD/绑定、备份往返（含 `tagId` 重映射）。
 - `npm run lint`、`npx tsc --noEmit`：零警告、类型检查。
-- `npm run test:e2e`：`e2e/cen.spec.ts`（登录 → 建链路 → 编辑 → 关系图）。
+- `npm run test:e2e`：`e2e/cen.spec.ts`（登录 → 建链路 → 绑定知识点 → 编辑 → 关系图）。

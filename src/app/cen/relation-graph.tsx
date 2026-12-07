@@ -12,13 +12,7 @@ import { usePageTitle } from "@/lib/page-title";
 import { cn } from "@/lib/utils";
 import { buildCenRelationTree, findCenGraphRoots, findCenRelationCycles } from "@/lib/cen/relation-graph";
 import type { CenGraphNode } from "@/lib/cen/relation-graph";
-import type { CenRelationDto, CenRelationKind } from "@/lib/cen/types";
-
-interface CenTagSummary {
-    id: string;
-    name: string;
-    subject: string;
-}
+import type { CenRelationDto, CenRelationKind, CenTagDto } from "@/lib/cen/types";
 
 interface CenRelationGraphProps {
     className?: string;
@@ -29,7 +23,7 @@ export function CenRelationGraph({ className }: CenRelationGraphProps) {
     const { t } = useLanguage();
     usePageTitle(t.cen.graphTitle);
     const [relations, setRelations] = useState<CenRelationDto[]>([]);
-    const [tags, setTags] = useState<CenTagSummary[]>([]);
+    const [tags, setTags] = useState<CenTagDto[]>([]);
     const [kind, setKind] = useState<CenRelationKind>("root-cause");
     const [rootId, setRootId] = useState("");
     const [fromLabel, setFromLabel] = useState("");
@@ -42,7 +36,7 @@ export function CenRelationGraph({ className }: CenRelationGraphProps) {
         try {
             const [relationData, tagData] = await Promise.all([
                 apiClient.get<{ relations: CenRelationDto[] }>("/api/cen/relations"),
-                apiClient.get<{ tags: CenTagSummary[] }>("/api/cen/tags"),
+                apiClient.get<{ tags: CenTagDto[] }>("/api/cen/tags"),
             ]);
             setRelations(relationData.relations);
             setTags(tagData.tags);

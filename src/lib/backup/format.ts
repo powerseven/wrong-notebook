@@ -25,7 +25,7 @@ import {
  */
 
 /** 当前备份文件版本号 */
-export const BACKUP_VERSION = 32;
+export const BACKUP_VERSION = 33;
 
 /** 备份文件中的用户对象 */
 export interface BackupUser {
@@ -411,7 +411,7 @@ export interface BackupFile {
     paperGroups: BackupPaperGroup[];
     /** 用户自定义题型（version 24 起导出） */
     customQuestionTypes: BackupCustomQuestionType[];
-    /** CEN 根因链与关系（version 32 起导出） */
+    /** CEN 根因链与关系（version 32 起导出；version 33 起 chain 节点可含 tagId） */
     cenTraces?: BackupCenTrace[];
     cenRelations?: BackupCenRelation[];
     /** 全站共享的真题库（version 14 起导出） */
@@ -545,7 +545,7 @@ export interface ImportableBackupFile {
     examPapers?: ImportedBackupExamPaper[];
     paperGroups?: ImportedBackupPaperGroup[];
     customQuestionTypes?: ImportedBackupCustomQuestionType[];
-    /** version 32 起导出；旧版备份缺省时按空数组处理 */
+    /** version 32 起导出；version 33 起节点可含 tagId；旧版备份缺省时按空数组处理 */
     cenTraces?: ImportedBackupCenTrace[];
     cenRelations?: ImportedBackupCenRelation[];
     questionBanks?: ImportedBackupQuestionBank[];

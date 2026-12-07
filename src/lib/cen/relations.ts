@@ -1,6 +1,7 @@
 /** CEN 关系的服务层：端点标签必须属于当前用户的 tagSet='cen'，否则拒绝。 */
 import "server-only";
 
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { createCenRelationSchema } from "./schemas";
 import type { CreateCenRelationInput } from "./schemas";
@@ -49,43 +50,66 @@ export async function listCenRelations(
     return rows.map(toDto);
 }
 
-export async function createCenRelation(userId: string, input: CreateCenRelationInput): Promise<CenRelationDto> {
+/** 在调用方事务内复用「按名字找或建 CEN 标签」逻辑，供关系创建与题目保存钩子共用 */
+export async function ensureCenTagInTx(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    name: string,
+    options: { subject?: string; cenSet?: string } = {},
+): Promise<string> {
+    const label = name.trim();
+    if (!label) throw new CenValidationError("CEN tag name required");
+    const subject = options.subject?.trim() || "cen";
+    const cenSet = options.cenSet ?? CEN_TAG_SET;
+    const existing = await tx.knowledgeTag.findFirst({
+        where: { name: label, subject, userId, tagSet: cenSet, parentId: null },
+    });
+    if (existing) return existing.id;
+    const created = await tx.knowledgeTag.create({
+        data: { name: label, subject, userId, tagSet: cenSet, parentId: null, isSystem: false, order: 0 },
+    });
+    return created.id;
+}
+
+/**
+ * 在调用方事务内创建/幂等获取一条 CEN 关系。
+ * 题目保存钩子在错题事务内调用本函数；独立 API 则通过下方的 createCenRelation 包裹自己的事务。
+ */
+export async function createCenRelationInTx(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    input: CreateCenRelationInput,
+): Promise<CenRelationDto> {
     const parsed = createCenRelationSchema.parse(input);
     const cenSet = parsed.cenSet ?? CEN_TAG_SET;
     if (parsed.fromTagId && parsed.toTagId && parsed.fromTagId === parsed.toTagId) {
         throw new CenValidationError("from/to must differ");
     }
 
-    const row = await prisma.$transaction(async (tx) => {
-        const findOrCreate = async (id: string | undefined, label: string | undefined): Promise<string> => {
-            if (id) {
-                const existing = await tx.knowledgeTag.findFirst({ where: { id, userId, tagSet: cenSet } });
-                if (!existing) throw new CenNotFoundError("CEN tag not found");
-                return id;
-            }
-            const name = label!;
-            const existing = await tx.knowledgeTag.findFirst({
-                where: { name, subject: parsed.subject, userId, tagSet: cenSet, parentId: null },
-            });
-            if (existing) return existing.id;
-            const created = await tx.knowledgeTag.create({
-                data: { name, subject: parsed.subject, userId, tagSet: cenSet, parentId: null, isSystem: false, order: 0 },
-            });
-            return created.id;
-        };
+    const findOrCreate = async (id: string | undefined, label: string | undefined): Promise<string> => {
+        if (id) {
+            const existing = await tx.knowledgeTag.findFirst({ where: { id, userId, tagSet: cenSet } });
+            if (!existing) throw new CenNotFoundError("CEN tag not found");
+            return id;
+        }
+        return ensureCenTagInTx(tx, userId, label!, { subject: parsed.subject, cenSet });
+    };
 
-        const fromTagId = await findOrCreate(parsed.fromTagId, parsed.fromLabel);
-        const toTagId = await findOrCreate(parsed.toTagId, parsed.toLabel);
-        if (fromTagId === toTagId) throw new CenValidationError("from/to must differ");
-        return tx.cenRelation.upsert({
-            where: {
-                userId_cenSet_fromTagId_toTagId_kind: { userId, cenSet, fromTagId, toTagId, kind: parsed.kind },
-            },
-            create: { userId, cenSet, fromTagId, toTagId, kind: parsed.kind },
-            update: {},
-        });
+    const fromTagId = await findOrCreate(parsed.fromTagId, parsed.fromLabel);
+    const toTagId = await findOrCreate(parsed.toTagId, parsed.toLabel);
+    if (fromTagId === toTagId) throw new CenValidationError("from/to must differ");
+    const row = await tx.cenRelation.upsert({
+        where: {
+            userId_cenSet_fromTagId_toTagId_kind: { userId, cenSet, fromTagId, toTagId, kind: parsed.kind },
+        },
+        create: { userId, cenSet, fromTagId, toTagId, kind: parsed.kind },
+        update: {},
     });
     return toDto(row);
+}
+
+export async function createCenRelation(userId: string, input: CreateCenRelationInput): Promise<CenRelationDto> {
+    return prisma.$transaction((tx) => createCenRelationInTx(tx, userId, input));
 }
 
 export async function deleteCenRelation(userId: string, id: string): Promise<boolean> {

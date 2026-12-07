@@ -21,6 +21,8 @@ import { GET as LIST_TRACES, POST as CREATE_TRACE } from '@/app/api/cen/traces/r
 import { DELETE as DELETE_TRACE, GET as GET_TRACE, PUT as UPDATE_TRACE } from '@/app/api/cen/traces/[id]/route';
 import { GET as LIST_RELATIONS, POST as CREATE_RELATION } from '@/app/api/cen/relations/route';
 import { DELETE as DELETE_RELATION } from '@/app/api/cen/relations/[id]/route';
+import { GET as LIST_TAGS, POST as CREATE_TAG } from '@/app/api/cen/tags/route';
+import { DELETE as DELETE_TAG, PATCH as UPDATE_TAG } from '@/app/api/cen/tags/[id]/route';
 
 let database: PrismaClient;
 let directory: string;
@@ -156,5 +158,70 @@ describe('CEN API', () => {
         const stored = await database.cenTrace.findUniqueOrThrow({ where: { id: trace.id } });
         expect(JSON.parse(stored.chain)).toEqual([{ id: 'c1', label: '人工整理' }]);
         expect(stored.version).toBe(2);
+    });
+
+    it('链路节点可绑定本人 CEN 标签，外来或不存在标签 ID 被拒绝', async () => {
+        const tagResponse = await CREATE_TAG(jsonRequest('/api/cen/tags', 'POST', { name: '公式记错' }));
+        expect(tagResponse.status).toBe(201);
+        const { tag } = await tagResponse.json() as { tag: { id: string } };
+
+        const created = await CREATE_TRACE(jsonRequest('/api/cen/traces', 'POST', {
+            errorItemId: 'item-user-1', chain: [{ id: 'c1', label: '公式记错', tagId: tag.id }],
+        }));
+        expect(created.status).toBe(201);
+        const { trace } = await created.json() as { trace: { id: string; chain: { tagId?: string }[] } };
+        expect(trace.chain[0].tagId).toBe(tag.id);
+
+        const missing = await CREATE_TRACE(jsonRequest('/api/cen/traces', 'POST', {
+            errorItemId: 'item-user-1', chain: [{ id: 'c1', label: '公式记错', tagId: 'not-exist' }],
+        }));
+        expect(missing.status).toBe(400);
+
+        mocks.session = { user: { id: 'user-2', email: 'other@example.com', role: 'user' }, expires: '2099-01-01' };
+        const staleUpdate = await UPDATE_TRACE(jsonRequest('/api/cen/traces/' + trace.id, 'PUT', {
+            version: 1, chain: [{ id: 'c1', label: '公式记错', tagId: tag.id }],
+        }), { params: Promise.resolve({ id: trace.id }) });
+        expect(staleUpdate.status).toBe(404);
+    });
+
+    it('CEN 标签可幂等创建、统计关系与链路次数、重命名并在删除时清理绑定', async () => {
+        const created = await CREATE_TAG(jsonRequest('/api/cen/tags', 'POST', { name: '公式记错' }));
+        expect(created.status).toBe(201);
+        const { tag } = await created.json() as { tag: { id: string; name: string; subject: string; count: number } };
+        expect(tag).toMatchObject({ name: '公式记错', subject: 'cen', count: 0 });
+
+        const duplicate = await CREATE_TAG(jsonRequest('/api/cen/tags', 'POST', { name: '公式记错' }));
+        expect(duplicate.status).toBe(201);
+        expect((await duplicate.json() as { tag: { id: string } }).tag.id).toBe(tag.id);
+
+        await CREATE_RELATION(jsonRequest('/api/cen/relations', 'POST', {
+            fromLabel: '公式记错', toLabel: '符号写反', kind: 'root-cause',
+        }));
+        const traceResponse = await CREATE_TRACE(jsonRequest('/api/cen/traces', 'POST', {
+            errorItemId: 'item-user-1', chain: [{ id: 'c1', label: '公式记错', tagId: tag.id }],
+        }));
+        const { trace } = await traceResponse.json() as { trace: { id: string } };
+
+        const list = await LIST_TAGS(jsonRequest('/api/cen/tags', 'GET'));
+        expect(list.status).toBe(200);
+        const tags = (await list.json() as { tags: { id: string; count: number; relationCount: number; traceCount: number }[] }).tags;
+        expect(tags.find((item) => item.id === tag.id)).toMatchObject({ relationCount: 1, traceCount: 1, count: 2 });
+
+        const context = { params: Promise.resolve({ id: tag.id }) };
+        const renamed = await UPDATE_TAG(jsonRequest('/api/cen/tags/' + tag.id, 'PATCH', { name: '公式记错（订正）' }), context);
+        expect(renamed.status).toBe(200);
+        expect((await renamed.json() as { tag: { name: string } }).tag.name).toBe('公式记错（订正）');
+
+        mocks.session = { user: { id: 'user-2', email: 'other@example.com', role: 'user' }, expires: '2099-01-01' };
+        expect((await UPDATE_TAG(jsonRequest('/api/cen/tags/' + tag.id, 'PATCH', { name: '别人的标签' }), context)).status).toBe(404);
+        expect((await DELETE_TAG(jsonRequest('/api/cen/tags/' + tag.id, 'DELETE'), context)).status).toBe(404);
+
+        mocks.session = { user: { id: 'user-1', email: 'cen-api@example.com', role: 'user' }, expires: '2099-01-01' };
+        expect((await DELETE_TAG(jsonRequest('/api/cen/tags/' + tag.id, 'DELETE'), context)).status).toBe(200);
+        expect(await database.knowledgeTag.count({ where: { id: tag.id } })).toBe(0);
+        expect(await database.cenRelation.count()).toBe(0);
+        const stored = await database.cenTrace.findUniqueOrThrow({ where: { id: trace.id } });
+        expect(JSON.parse(stored.chain)).toEqual([{ id: 'c1', label: '公式记错' }]);
+        expect(stored.version).toBe(1);
     });
 });

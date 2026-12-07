@@ -7,8 +7,8 @@ import { canReadCenErrorItem, canWriteCenErrorItem, getCenReadableErrorItemIds }
 import { cenChainNodeSchema, createCenTraceSchema, updateCenTraceSchema } from "./schemas";
 import type { CreateCenTraceInput, UpdateCenTraceInput } from "./schemas";
 import { CEN_TAG_SET, MAX_CEN_CHAIN_NODES } from "./types";
-import type { CenTraceDto } from "./types";
-import { CenForbiddenError, CenNotFoundError, CenVersionConflictError, isUniqueConstraintError } from "./errors";
+import type { CenChainNode, CenTraceDto } from "./types";
+import { CenForbiddenError, CenNotFoundError, CenValidationError, CenVersionConflictError, isUniqueConstraintError } from "./errors";
 
 export type { CreateCenTraceInput, UpdateCenTraceInput };
 
@@ -28,6 +28,11 @@ type TraceRow = {
 function deserializeChain(raw: string) {
     const parsed = z.array(cenChainNodeSchema).max(MAX_CEN_CHAIN_NODES).safeParse(JSON.parse(raw));
     return parsed.success ? parsed.data : [];
+}
+
+/** 链节点只能绑定链路所有者本人的 CEN 标签，避免跨用户探测/悬挂 ID */
+function boundTagIds(chain: readonly CenChainNode[]): string[] {
+    return [...new Set(chain.map((node) => node.tagId).filter((id): id is string => Boolean(id)))];
 }
 
 function toDto(row: TraceRow): CenTraceDto {
@@ -94,6 +99,10 @@ export async function createCenTrace(userId: string, input: CreateCenTraceInput)
     if (!(await canWriteCenErrorItem(userId, parsed.errorItemId))) throw new CenNotFoundError("Error item not found");
 
     const cenSet = parsed.cenSet ?? CEN_TAG_SET;
+    const tagIds = boundTagIds(parsed.chain);
+    if (tagIds.length > 0 && (await prisma.knowledgeTag.count({ where: { id: { in: tagIds }, userId, tagSet: CEN_TAG_SET } })) !== tagIds.length) {
+        throw new CenValidationError("CEN tag binding must reference an owned CEN tag");
+    }
     const where = { userId_errorItemId_cenSet: { userId, errorItemId: parsed.errorItemId, cenSet } };
     const existing = await prisma.cenTrace.findUnique({ where });
     if (existing) return { trace: toDto(existing), created: false };
@@ -124,6 +133,10 @@ export async function updateCenTrace(userId: string, id: string, input: UpdateCe
         const existing = await tx.cenTrace.findUnique({ where: { id } });
         if (!existing) throw new CenNotFoundError();
         if (existing.version !== parsed.version) throw new CenVersionConflictError(existing.version);
+        const tagIds = boundTagIds(parsed.chain);
+        if (tagIds.length > 0 && (await tx.knowledgeTag.count({ where: { id: { in: tagIds }, userId: existing.userId, tagSet: CEN_TAG_SET } })) !== tagIds.length) {
+            throw new CenValidationError("CEN tag binding must reference an owned CEN tag");
+        }
         return tx.cenTrace.update({
             where: { id },
             data: { chain: JSON.stringify(parsed.chain), version: { increment: 1 } },

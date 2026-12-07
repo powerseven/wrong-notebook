@@ -9,7 +9,22 @@ export const cenRelationKindSchema = z.enum(["root-cause", "prerequisite"]);
 export const cenChainNodeSchema = z.object({
     id: z.string().trim().regex(/^c\d{1,3}$/),
     label: z.string().trim().min(1).max(MAX_CEN_CHAIN_LABEL_LENGTH),
+    /** 旧备份/手工数据可以没有；有值时必须指向本人的 CEN 标签 */
+    tagId: idSchema.optional(),
 });
+
+export const createCenTagSchema = z.object({
+    name: z.string().trim().min(1).max(MAX_CEN_TAG_LABEL_LENGTH),
+    subject: z.string().trim().min(1).max(100).default("cen"),
+    cenSet: cenSetSchema.optional(),
+});
+
+export const updateCenTagSchema = z.object({
+    name: z.string().trim().min(1).max(MAX_CEN_TAG_LABEL_LENGTH),
+});
+
+export type CreateCenTagInput = z.infer<typeof createCenTagSchema>;
+export type UpdateCenTagInput = z.infer<typeof updateCenTagSchema>;
 
 export const createCenTraceSchema = z.object({
     errorItemId: idSchema,

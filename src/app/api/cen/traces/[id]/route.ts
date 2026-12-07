@@ -7,7 +7,7 @@ import type { AuthenticatedContext } from "@/lib/api-handler";
 import { badRequest, conflict, forbidden, notFound, validationError } from "@/lib/api-errors";
 import { deleteCenTrace, getCenTrace, updateCenTrace } from "@/lib/cen/traces";
 import { updateCenTraceSchema } from "@/lib/cen/schemas";
-import { CenForbiddenError, CenNotFoundError, CenVersionConflictError } from "@/lib/cen/errors";
+import { CenForbiddenError, CenNotFoundError, CenValidationError, CenVersionConflictError } from "@/lib/cen/errors";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -37,6 +37,7 @@ export const PUT = withUser(async (req: Request, { user, params }: Authenticated
     } catch (error) {
         if (error instanceof CenNotFoundError) return notFound("CEN trace not found");
         if (error instanceof CenForbiddenError) return forbidden("Only notebook owners and editors can modify CEN traces");
+        if (error instanceof CenValidationError) return validationError(error.message);
         if (error instanceof CenVersionConflictError) {
             return conflict(`Trace was updated by another edit; current version is ${error.currentVersion}`);
         }
