@@ -25,9 +25,14 @@ type TraceRow = {
     updatedAt: Date;
 };
 
-function deserializeChain(raw: string) {
-    const parsed = z.array(cenChainNodeSchema).max(MAX_CEN_CHAIN_NODES).safeParse(JSON.parse(raw));
-    return parsed.success ? parsed.data : [];
+/** 解析库内链路 JSON；历史手工坏数据返回空链，不向上抛异常 */
+export function parseCenChainJson(raw: string): CenChainNode[] {
+    try {
+        const parsed = z.array(cenChainNodeSchema).max(MAX_CEN_CHAIN_NODES).safeParse(JSON.parse(raw));
+        return parsed.success ? parsed.data : [];
+    } catch {
+        return [];
+    }
 }
 
 /** 链节点只能绑定链路所有者本人的 CEN 标签，避免跨用户探测/悬挂 ID */
@@ -36,12 +41,7 @@ function boundTagIds(chain: readonly CenChainNode[]): string[] {
 }
 
 function toDto(row: TraceRow): CenTraceDto {
-    let chain: CenTraceDto["chain"] = [];
-    try {
-        chain = deserializeChain(row.chain);
-    } catch {
-        // 手工写坏的历史数据不阻断列表
-    }
+    const chain = parseCenChainJson(row.chain);
     return {
         id: row.id,
         userId: row.userId,

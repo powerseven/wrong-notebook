@@ -43,3 +43,11 @@ export async function getCenSharedNotebookOwnerId(userId: string, notebookId: st
     const subject = await prisma.subject.findUnique({ where: { id: notebookId }, select: { userId: true } });
     return subject && subject.userId !== userId ? subject.userId : null;
 }
+
+/** 当前用户可读 CEN 数据的归属用户：自己 + 已生效共享错题本的所有者（关系统计与 traces 共用同一范围） */
+export async function getCenAccessibleOwnerIds(userId: string): Promise<string[]> {
+    const { sharedIds } = await getNotebookAccessSets(userId);
+    if (sharedIds.length === 0) return [userId];
+    const subjects = await prisma.subject.findMany({ where: { id: { in: sharedIds } }, select: { userId: true } });
+    return [...new Set([userId, ...subjects.map((subject) => subject.userId)])];
+}

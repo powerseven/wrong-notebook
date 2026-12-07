@@ -23,6 +23,8 @@ import { GET as LIST_RELATIONS, POST as CREATE_RELATION } from '@/app/api/cen/re
 import { DELETE as DELETE_RELATION } from '@/app/api/cen/relations/[id]/route';
 import { GET as LIST_TAGS, POST as CREATE_TAG } from '@/app/api/cen/tags/route';
 import { DELETE as DELETE_TAG, PATCH as UPDATE_TAG } from '@/app/api/cen/tags/[id]/route';
+import { GET as GET_STATS } from '@/app/api/cen/stats/route';
+import type { CenStatsDto } from '@/lib/cen/types';
 
 let database: PrismaClient;
 let directory: string;
@@ -223,5 +225,72 @@ describe('CEN API', () => {
         const stored = await database.cenTrace.findUniqueOrThrow({ where: { id: trace.id } });
         expect(JSON.parse(stored.chain)).toEqual([{ id: 'c1', label: '公式记错' }]);
         expect(stored.version).toBe(1);
+    });
+
+    it('统计接口返回总量、节点数、学科/标签/关系统计与最近链路', async () => {
+        await database.subject.create({
+            data: { id: 'subject-math', name: '数学', stage: 'junior_high', subjectKey: 'math', userId: 'user-1' },
+        });
+        await database.errorItem.update({ where: { id: 'item-user-1' }, data: { subjectId: 'subject-math' } });
+        const tagResponse = await CREATE_TAG(jsonRequest('/api/cen/tags', 'POST', { name: '公式记错' }));
+        const { tag } = await tagResponse.json() as { tag: { id: string } };
+        await CREATE_TRACE(jsonRequest('/api/cen/traces', 'POST', {
+            errorItemId: 'item-user-1',
+            chain: [{ id: 'c1', label: '公式记错', tagId: tag.id }, { id: 'c2', label: '符号写反' }],
+        }));
+        await CREATE_RELATION(jsonRequest('/api/cen/relations', 'POST', {
+            fromLabel: '根因A', toLabel: '影响B', kind: 'root-cause',
+        }));
+        await CREATE_RELATION(jsonRequest('/api/cen/relations', 'POST', {
+            fromLabel: '前置C', toLabel: '后继D', kind: 'prerequisite',
+        }));
+
+        const response = await GET_STATS(jsonRequest('/api/cen/stats', 'GET'));
+        expect(response.status).toBe(200);
+        const stats = await response.json() as CenStatsDto;
+        expect(stats.totalTraces).toBe(1);
+        expect(stats.sampledTraces).toBe(1);
+        expect(stats.nodeCount).toBe(2);
+        expect(stats.tracesPerSubject).toEqual([{ subject: '数学', count: 1 }]);
+        expect(stats.topRootCauseTags).toEqual([{ id: tag.id, name: '公式记错', count: 1 }]);
+        expect(stats.relationCounts).toEqual({ rootCause: 1, prerequisite: 1 });
+        expect(stats.recentTraces).toHaveLength(1);
+        expect(stats.recentTraces[0]).toMatchObject({ errorItemId: 'item-user-1', summary: '公式记错 → 符号写反' });
+    });
+
+    it('统计接口按错题本共享关系限定链路与关系的可见范围', async () => {
+        await database.subject.create({
+            data: { id: 'subject-shared', name: '共享数学', stage: 'junior_high', subjectKey: 'math', userId: 'user-1' },
+        });
+        await database.errorItem.update({ where: { id: 'item-user-1' }, data: { subjectId: 'subject-shared' } });
+        await database.notebookShare.create({
+            data: { subjectId: 'subject-shared', memberId: 'user-2', invitedById: 'user-1', role: 'read', status: 'active' },
+        });
+        await CREATE_TRACE(jsonRequest('/api/cen/traces', 'POST', {
+            errorItemId: 'item-user-1', chain: [{ id: 'c1', label: '根因' }],
+        }));
+        await CREATE_RELATION(jsonRequest('/api/cen/relations', 'POST', {
+            fromLabel: '根因A', toLabel: '影响B', kind: 'root-cause',
+        }));
+
+        mocks.session = { user: { id: 'user-2', email: 'other@example.com', role: 'user' }, expires: '2099-01-01' };
+        const shared = await (await GET_STATS(jsonRequest('/api/cen/stats', 'GET'))).json() as CenStatsDto;
+        expect(shared.totalTraces).toBe(1);
+        expect(shared.relationCounts.rootCause).toBe(1);
+        await CREATE_TRACE(jsonRequest('/api/cen/traces', 'POST', {
+            errorItemId: 'item-user-2', chain: [{ id: 'c1', label: '自己的根因' }],
+        }));
+
+        mocks.session = { user: { id: 'user-1', email: 'cen-api@example.com', role: 'user' }, expires: '2099-01-01' };
+        const own = await (await GET_STATS(jsonRequest('/api/cen/stats', 'GET'))).json() as CenStatsDto;
+        expect(own.totalTraces).toBe(1);
+        expect(own.recentTraces[0].errorItemId).toBe('item-user-1');
+
+        await database.notebookShare.updateMany({ where: { subjectId: 'subject-shared' }, data: { status: 'invited' } });
+        mocks.session = { user: { id: 'user-2', email: 'other@example.com', role: 'user' }, expires: '2099-01-01' };
+        const revoked = await (await GET_STATS(jsonRequest('/api/cen/stats', 'GET'))).json() as CenStatsDto;
+        expect(revoked.totalTraces).toBe(1);
+        expect(revoked.recentTraces[0].errorItemId).toBe('item-user-2');
+        expect(revoked.relationCounts.rootCause).toBe(0);
     });
 });

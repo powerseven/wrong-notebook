@@ -32,6 +32,15 @@ test('[E2E-CEN01] /cen 建链路、编辑根因节点并生成关系图', async 
         await expect(page.getByTestId('cen-detail-notice')).toContainText(/已保存|Saved/);
         await expect(page.getByTestId('cen-chain-input').first()).toHaveValue(fromLabel);
 
+        await page.goto('/cen');
+        const overview = page.getByTestId('cen-overview');
+        await expect(overview).toBeVisible();
+        await expect(page.getByTestId('cen-overview-total')).toHaveText('1');
+        await expect(page.getByTestId('cen-overview-top-tags')).toContainText(boundLabel);
+        await expect(page.getByTestId('cen-overview-recent')).toContainText(fromLabel);
+        await expect(overview.getByRole('link', { name: /关系图|Relation graph/ })).toHaveAttribute('href', '/cen/graph');
+        await expect(overview.getByRole('link', { name: /查看链路|View traces/ })).toHaveAttribute('href', '#cen-trace-list');
+
         await page.goto('/cen/graph');
         await page.getByLabel(/起点知识点|From knowledge point/).fill(fromLabel);
         await page.getByLabel(/终点知识点|To knowledge point/).fill(toLabel);
@@ -52,5 +61,32 @@ test('[E2E-CEN01] /cen 建链路、编辑根因节点并生成关系图', async 
         await scenario.db.cenRelation.deleteMany({ where: { userId: scenario.user.id } });
         await scenario.db.cenTrace.deleteMany({ where: { userId: scenario.user.id } });
         await scenario.db.knowledgeTag.deleteMany({ where: { userId: scenario.user.id, tagSet: 'cen' } });
+    }
+});
+
+test('[E2E-CEN02] 错题详情可发现 CEN 入口并创建根因链', async ({ page, scenario }) => {
+    const item = await scenario.item('D');
+
+    try {
+        await scenario.login(page);
+        await page.goto(`/error-items/${item.id}`);
+
+        const panel = page.getByTestId('cen-error-item-panel');
+        await expect(panel).toBeVisible();
+        await expect(panel.getByTestId('cen-create-trace')).toBeVisible();
+        await panel.getByTestId('cen-create-trace').click();
+
+        const link = panel.getByTestId('cen-error-item-trace-link');
+        await expect(link).toBeVisible();
+        const href = await link.getAttribute('href');
+        expect(href).toMatch(/^\/cen\//);
+        await link.click();
+        await expect(page).toHaveURL(/\/cen\/[^/]+/);
+        await expect(page.getByTestId('cen-add-node')).toBeVisible();
+
+        const trace = await scenario.db.cenTrace.findFirstOrThrow({ where: { userId: scenario.user.id, errorItemId: item.id } });
+        expect(JSON.parse(trace.chain)).toEqual([]);
+    } finally {
+        await scenario.db.cenTrace.deleteMany({ where: { userId: scenario.user.id, errorItemId: item.id } });
     }
 });

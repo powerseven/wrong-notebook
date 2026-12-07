@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { ArrowLeft, FileQuestion, Loader2, RefreshCw, Trash2 } from "lucide-react";
+import { CenErrorItemPanel } from "@/app/cen/error-item-cen-panel";
 import { DifficultyStars } from "@/components/difficulty-stars";
 import { GeogebraSection } from "@/components/error-detail/geogebra-section";
 import { ImageViewer } from "@/components/error-detail/image-viewer";
@@ -349,6 +350,7 @@ function ErrorDetailContent() {
                             emptyText={t.detail?.noMistakeAnalysis || "No mistake analysis yet."}
                             readOnly={readOnly}
                         />
+                        <CenErrorItemPanel key={item.id} errorItemId={item.id} readOnly={readOnly} />
                         <MasteryPanel errorItemId={item.id} subQuestions={item.subQuestions} onMasteryStatusChange={setMasteryStatus} />
                     </div>
                 </div>

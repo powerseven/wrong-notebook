@@ -82,7 +82,7 @@ export function CenTraceList() {
                 </div>
                 {notice && <p className="text-sm text-muted-foreground">{notice}</p>}
 
-                <section className="space-y-3">
+                <section id="cen-trace-list" className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <h2 className="text-lg font-semibold">{t.cen.listTitle}</h2>
                         <Link className="text-sm text-primary underline" href="/cen/graph">{t.cen.openGraph}</Link>

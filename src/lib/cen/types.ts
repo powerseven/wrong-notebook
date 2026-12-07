@@ -56,3 +56,46 @@ export interface CenRelationDto {
     kind: CenRelationKind;
     createdAt: string;
 }
+
+/** 统计概览的响应上限：聚合与最近链路都只取最近 N 条，避免 unbounded dump */
+export const MAX_CEN_STATS_TRACES = 500;
+export const MAX_CEN_STATS_BREAKDOWN = 10;
+export const MAX_CEN_STATS_RECENT = 5;
+export const MAX_CEN_STATS_TAG_CANDIDATES = 200;
+export const MAX_CEN_STATS_SUMMARY_LENGTH = 120;
+
+/** 统计概览：按学科/根因标签/关系类型的聚合项 */
+export interface CenStatsCount {
+    subject: string;
+    count: number;
+}
+
+export interface CenStatsTagCount {
+    id: string;
+    name: string;
+    count: number;
+}
+
+export interface CenStatsRelationCounts {
+    rootCause: number;
+    prerequisite: number;
+}
+
+export interface CenStatsRecentTrace {
+    id: string;
+    errorItemId: string;
+    summary: string;
+    updatedAt: string;
+}
+
+export interface CenStatsDto {
+    /** 可读范围内的链路总数（精确值，不随采样截断） */
+    totalTraces: number;
+    /** 参与聚合的链路数（最近 MAX_CEN_STATS_TRACES 条） */
+    sampledTraces: number;
+    nodeCount: number;
+    tracesPerSubject: CenStatsCount[];
+    topRootCauseTags: CenStatsTagCount[];
+    relationCounts: CenStatsRelationCounts;
+    recentTraces: CenStatsRecentTrace[];
+}

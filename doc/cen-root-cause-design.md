@@ -86,6 +86,23 @@ CEN（Cause–Effect Network）的「知识点」复用上游 `KnowledgeTag` 表
 `APP_SHELL_EXTENSION` 插槽虽可不动上游文件，但需要构建期环境变量才能在普通 dev/build 生效；
 一行数组新增对 rebase 更友好、风险更低，故不采用插槽方案。`zh.ts` / `en.ts` 同步新增 `nav.cen` 与 `cen.*` 文案。
 
+### 2.1 统计概览与错题入口
+
+本次只新增读取与展示，不改 Prisma 模型、迁移或 `BACKUP_VERSION`：
+
+- `GET /api/cen/stats` 经 `withUser` 鉴权；`src/lib/cen/stats.ts` 通过 `src/lib/cen/access.ts` 的可读错题集合统计链路，
+  通过已生效共享错题本所有者集合统计关系，因此只读共享成员也能看到自己有权访问的数据。
+  链路总数用 `count`、关系数用 `groupBy` 得到精确值；聚合与最近链路只取最近 500 条（`MAX_CEN_STATS_TRACES`），
+  学科榜与标签榜各 10 项、最近链路 5 条、摘要 120 字，响应有上限且不提供全量导出。
+- 纯函数 `aggregateCenStats` 完成全部合并与排序（单测覆盖）；服务端 loader 只取数并解析链路 JSON。
+  标签频次按链节点 `tagId` 累加，只展示能查到名字的 `tagSet='cen'` 标签；学科取可读错题的 `subject.name`，
+  无错题本的旧题不计入学科榜但仍计入总数。
+- `/cen` 顶部新增 `CenOverview` 卡片：总数、节点数、两类关系数、学科榜、高频根因榜、最近链路，
+  并提供「查看链路」（`#cen-trace-list` 锚点）与「关系图」（`/cen/graph`）入口。
+- 错题详情页只做两行增量：引入并在右侧栏渲染 `src/app/cen/error-item-cen-panel.tsx`。
+  已有链路显示根因摘要与 `/cen/[id]` 链接；没有链路时用现有 `POST /api/cen/traces` 新建空链，
+  只读共享成员不显示创建按钮。其余错题逻辑不变。
+
 ## 3. 备份同步
 
 按 `AGENTS.md`「导入导出同步」执行：首个切片把 `BACKUP_VERSION` 由 31 升到 32（新增 CEN 数组）；
@@ -120,6 +137,8 @@ CEN（Cause–Effect Network）的「知识点」复用上游 `KnowledgeTag` 表
 | `src/lib/backup/import-writer/types.ts`、`index.ts` | types 31–32、116–117 行；index 18、53–64 行 | 在既有事务内取得 ID 映射并统计 |
 | `src/__tests__/integration/data-backup.test.ts` | 三处版本断言 33、CEN 往返的 `tagId` 重映射与旧版无绑定节点 | AGENTS.md 强制同步 |
 | `src/__tests__/unit/app-navigation.test.ts` | 91–93、107 行：导航项数量与 key 更新 | 上游断言随新增导航项更新 |
+| `src/app/error-items/[id]/page.tsx` | 8 行引入 `CenErrorItemPanel`、353 行右侧栏一行渲染 | 错题详情的 CEN 入口；唯一上游页面改动 |
+| `src/lib/i18n/zh.ts`、`en.ts` | 本次再新增 17 个 `cen.*` 统计/入口 key（中英同 key，244–260 行） | 概览与错题入口文案 |
 
 `README.md` / `README.en.md` / `doc/wiki` 未改：本次是 fork 私有功能，设计说明只放在 fork 自有文档 `doc/cen-root-cause-design.md`，避免额外上游文件冲突。
 
@@ -128,7 +147,7 @@ CEN（Cause–Effect Network）的「知识点」复用上游 `KnowledgeTag` 表
 
 ## 5. 验证
 
-- `npm run test:unit`：中文散文解析、关系遍历与标签 key 一致性单测。
-- `npm run test:integration`：保存钩子（真实 SQLite 事务，含标签物化与不覆盖保证）、API 标签 CRUD/绑定、备份往返（含 `tagId` 重映射）。
+- `npm run test:unit`：中文散文解析、关系遍历、统计纯聚合（含榜单上限与摘要截断）与标签 key 一致性单测。
+- `npm run test:integration`：保存钩子（真实 SQLite 事务，含标签物化与不覆盖保证）、API 标签 CRUD/绑定、备份往返（含 `tagId` 重映射）、统计接口聚合与共享范围。
 - `npm run lint`、`npx tsc --noEmit`：零警告、类型检查。
-- `npm run test:e2e`：`e2e/cen.spec.ts`（登录 → 建链路 → 绑定知识点 → 编辑 → 关系图）。
+- `npm run test:e2e`：`e2e/cen.spec.ts`（登录 → 建链路 → 绑定知识点 → 编辑 → 概览 → 关系图；以及错题详情入口创建链路并跳转）。
