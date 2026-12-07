@@ -199,6 +199,18 @@ Practice statistics show total practice, accuracy (correct / attempted) and acti
 - **🔌 Openclaw integration**: an external Openclaw agent can upload question images in bulk via `POST /api/openclaw/batch-upload`; see [Environment variables](#-environment-variables).
 - **🧩 MCP server**: external agents can list notebooks and questions, query knowledge tags and due reviews, create notebooks and questions with figures, create exam papers, record exam results and read mastery distributions and weak points through the MCP Streamable HTTP endpoint `POST /api/mcp`. AI work can also be delegated: question recognition, reanswering, retagging, figure redraw, LaTeX repair, SVG animations, GeoGebra analysis and multi-question splitting; long calls return a background task id and can be polled. Set `MCP_API_KEY` and `MCP_USER_EMAIL` to enable it; optional `MCP_ALLOWED_EMAILS` lets one key switch between whitelisted accounts per tool call. Tools and client setup are in [MCP Server](doc/wiki/en/MCP-Server-en.md).
 
+### CEN root-cause network (fork-only)
+
+CEN (Cause–Effect Network) records why a question went wrong as a traceable root-cause chain and links knowledge points into root-cause / prerequisite graphs. It is a separate module and does not change the notebook knowledge tree. Open it from the **Root Cause** item in the navigation bar (`/cen`), or from the root-cause panel on the right of an error item's details page to view or create that item's chain.
+
+Analysis notes do not need to be a list: newlines and full stops, semicolons, exclamation and question marks split sentences, and words such as "first/next/finally", "so/therefore", "cause:" and "Root cause:" also start a new node. Every sentence is kept. For example, the text below produces a multi-node chain:
+
+```text
+I misremembered the formula at the first step, so I reversed the signs; next I skipped the unit conversion, therefore the result was too large.
+```
+
+CEN knowledge points live in their own `tagSet='cen'`, separate from the notebook tag systems. At the bottom of `/cen/graph`, **Knowledge points** lets you search by name, create, rename or delete a point with confirmation. Usage counts come from relations and chain references; deleting a point removes its relations and chain bindings while keeping the chain text.
+
 ## 🚀 Quick Start
 
 Ordered from easiest to most hands-on. Fresh installs have no default account: the first start generates a one-time setup link where you choose the admin email and password, then the setup wizard helps you set up an AI provider and create your first notebook. The desktop and standalone Android apps open the link automatically; for Docker run `docker logs wrong-notebook 2>&1 | grep initialize`; npm and source runs print it in the terminal. If the link host is `localhost`, replace it with the server address when opening it from another device (or set `NEXTAUTH_URL`). Until an admin exists, the sign-in page shows these instructions too.

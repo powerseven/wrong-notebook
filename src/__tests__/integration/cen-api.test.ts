@@ -227,6 +227,37 @@ describe('CEN API', () => {
         expect(stored.version).toBe(1);
     });
 
+    it('标签列表隔离上游体系，改名生效，删除清理各体系的关系', async () => {
+        const firstResponse = await CREATE_TAG(jsonRequest('/api/cen/tags', 'POST', { name: '根因X' }));
+        const secondResponse = await CREATE_TAG(jsonRequest('/api/cen/tags', 'POST', { name: '根因Y' }));
+        const { tag: first } = await firstResponse.json() as { tag: { id: string } };
+        const { tag: second } = await secondResponse.json() as { tag: { id: string } };
+        await database.knowledgeTag.create({
+            data: { name: '上游知识点', subject: 'math', userId: 'user-1', tagSet: 'default', isSystem: false, order: 0 },
+        });
+
+        const list = await LIST_TAGS(jsonRequest('/api/cen/tags', 'GET'));
+        const tags = (await list.json() as { tags: { id: string; name: string; count: number }[] }).tags;
+        expect(tags.map((item) => item.name)).toEqual(['根因X', '根因Y']);
+        expect(tags.every((item) => item.count === 0)).toBe(true);
+
+        const context = { params: Promise.resolve({ id: first.id }) };
+        const renamed = await UPDATE_TAG(jsonRequest('/api/cen/tags/' + first.id, 'PATCH', { name: '根因Z' }), context);
+        expect(renamed.status).toBe(200);
+        expect(await database.knowledgeTag.findUniqueOrThrow({ where: { id: first.id } })).toMatchObject({ name: '根因Z' });
+
+        await database.cenRelation.createMany({ data: [
+            { userId: 'user-1', cenSet: 'cen', fromTagId: first.id, toTagId: second.id, kind: 'root-cause' },
+            { userId: 'user-1', cenSet: 'custom', fromTagId: second.id, toTagId: first.id, kind: 'prerequisite' },
+            { userId: 'user-2', cenSet: 'cen', fromTagId: first.id, toTagId: second.id, kind: 'root-cause' },
+        ] });
+        expect((await DELETE_TAG(jsonRequest('/api/cen/tags/' + first.id, 'DELETE'), context)).status).toBe(200);
+        expect(await database.knowledgeTag.count({ where: { id: first.id } })).toBe(0);
+        expect(await database.cenRelation.count({ where: { userId: 'user-1' } })).toBe(0);
+        // 生命周期清理只处理当前用户的关系，其他用户的数据不受影响
+        expect(await database.cenRelation.count({ where: { userId: 'user-2' } })).toBe(1);
+    });
+
     it('统计接口返回总量、节点数、学科/标签/关系统计与最近链路', async () => {
         await database.subject.create({
             data: { id: 'subject-math', name: '数学', stage: 'junior_high', subjectKey: 'math', userId: 'user-1' },

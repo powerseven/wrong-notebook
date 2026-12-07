@@ -8,6 +8,7 @@ import type { CreateCenTagInput, UpdateCenTagInput } from "./schemas";
 import { CEN_TAG_SET, MAX_CEN_CHAIN_NODES } from "./types";
 import type { CenTagDto } from "./types";
 import { CenValidationError, isUniqueConstraintError } from "./errors";
+import { deleteCenRelationsForTags } from "./lifecycle";
 
 const MAX_COUNT_TRACES = 5000;
 const tagIdSchema = z.string().trim().min(1).max(200);
@@ -141,13 +142,8 @@ export async function deleteCenTag(userId: string, id: string): Promise<boolean>
         });
         if (!existing) return false;
 
-        await tx.cenRelation.deleteMany({
-            where: {
-                userId,
-                cenSet: CEN_TAG_SET,
-                OR: [{ fromTagId: id }, { toTagId: id }],
-            },
-        });
+        // 与上游标签删除共用同一清理入口，避免 CEN 原生路由留下悬挂关系
+        await deleteCenRelationsForTags(userId, [id], tx);
         // 只清掉被删标签的绑定，节点文本与手工编辑内容保持原样（version 不变）
         const traces = await tx.cenTrace.findMany({
             where: { userId, cenSet: CEN_TAG_SET },

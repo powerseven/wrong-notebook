@@ -12,6 +12,7 @@ import { usePageTitle } from "@/lib/page-title";
 import { cn } from "@/lib/utils";
 import { buildCenRelationTree, findCenGraphRoots, findCenRelationCycles } from "@/lib/cen/relation-graph";
 import type { CenGraphNode } from "@/lib/cen/relation-graph";
+import { CEN_TAGS_CHANGED_EVENT } from "@/lib/cen/types";
 import type { CenRelationDto, CenRelationKind, CenTagDto } from "@/lib/cen/types";
 
 interface CenRelationGraphProps {
@@ -67,6 +68,7 @@ export function CenRelationGraph({ className }: CenRelationGraphProps) {
             setToLabel("");
             setNotice(t.cen.relationCreated);
             await load();
+            window.dispatchEvent(new CustomEvent(CEN_TAGS_CHANGED_EVENT));
         } catch (error) {
             frontendLogger.error("[CEN]", "Failed to create relation", { error });
             setNotice(t.cen.relationFailed);
@@ -77,6 +79,7 @@ export function CenRelationGraph({ className }: CenRelationGraphProps) {
         try {
             await apiClient.delete(`/api/cen/relations/${encodeURIComponent(id)}`);
             await load();
+            window.dispatchEvent(new CustomEvent(CEN_TAGS_CHANGED_EVENT));
         } catch (error) {
             frontendLogger.error("[CEN]", "Failed to delete relation", { error });
             setNotice(t.cen.relationFailed);

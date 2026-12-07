@@ -76,7 +76,7 @@ CEN（Cause–Effect Network）的「知识点」复用上游 `KnowledgeTag` 表
 
 - `/cen`：按用户列出链路，可跳转到详情与关系图。
 - `/cen/[id]`：编辑根因链（增删、改名、重排），保存时带上 version。
-- `/cen/graph`：把 `CenRelation` 按 kind 组装为嵌套列表树（无额外图表依赖），支持选择根节点与 kind；环由遍历函数安全跳过。
+- `/cen/graph`：把 `CenRelation` 按 kind 组装为嵌套列表树（无额外图表依赖），支持选择根节点与 kind；环由遍历函数安全跳过。页面底部新增 `CenTagManager`（`src/app/cen/tag-manager.tsx`）：调用 `/api/cen/tags` 列出本人 `tagSet='cen'` 标签及使用次数，支持本地名称搜索、创建、改名与二次确认删除，并提供手动刷新；关系创建/删除后派发 `CEN_TAGS_CHANGED_EVENT`，列表随即重取使用次数。删除改走标签服务层，与上游共用 `deleteCenRelationsForTags` 在同一事务内清关系，再解绑链路节点的 `tagId`（保留文字），因此 CEN 原生路由与上游标签路由的清理行为一致。
 - API：`/api/cen/traces`（GET/POST）、`/api/cen/traces/[id]`（GET/PUT/DELETE）、`/api/cen/relations`（GET/POST）、`/api/cen/relations/[id]`（DELETE）、`/api/cen/tags`（GET/POST）、`/api/cen/tags/[id]`（PATCH/DELETE）。
   全部经 `withUser`，所有查询带 `userId`（关系创建时按需创建 `tagSet='cen'` 的 KnowledgeTag）。
   标签 GET 附带 `count` / `relationCount` / `traceCount`（关系与链路引用次数）；POST 重名时幂等返回原标签；PATCH/DELETE 仅限本人 CEN 标签。
@@ -139,8 +139,10 @@ CEN（Cause–Effect Network）的「知识点」复用上游 `KnowledgeTag` 表
 | `src/__tests__/unit/app-navigation.test.ts` | 91–93、107 行：导航项数量与 key 更新 | 上游断言随新增导航项更新 |
 | `src/app/error-items/[id]/page.tsx` | 8 行引入 `CenErrorItemPanel`、353 行右侧栏一行渲染 | 错题详情的 CEN 入口；唯一上游页面改动 |
 | `src/lib/i18n/zh.ts`、`en.ts` | 本次再新增 17 个 `cen.*` 统计/入口 key（中英同 key，244–260 行） | 概览与错题入口文案 |
+| `src/lib/i18n/zh.ts`、`en.ts` | 本次新增 19 个 `cen.tagManager*` key（中英同 key，`cen` 段末尾），刷新按钮复用 `cen.refresh` | 知识点管理 UI 文案 |
+| `README.md`、`README.en.md` | 「主要功能」末尾新增简短 CEN 小节（中英各一段 + 备注写法示例） | 让 fork 功能可被用户发现；不改备份与数据结构 |
 
-`README.md` / `README.en.md` / `doc/wiki` 未改：本次是 fork 私有功能，设计说明只放在 fork 自有文档 `doc/cen-root-cause-design.md`，避免额外上游文件冲突。
+`doc/wiki` 未改：CEN 详细设计仍只放在 fork 自有文档 `doc/cen-root-cause-design.md`，避免额外上游文件冲突。
 
 `prisma/migrations/` 新增独立迁移目录，不修改任何既有迁移；上游新增迁移按其时间戳排在其后即可。
 除上述文件外，不编辑 `src/lib/tags/**`、ErrorItem/KnowledgeTag/Subject 模型、AI 提示词、exam/practice 业务代码。
@@ -150,4 +152,4 @@ CEN（Cause–Effect Network）的「知识点」复用上游 `KnowledgeTag` 表
 - `npm run test:unit`：中文散文解析、关系遍历、统计纯聚合（含榜单上限与摘要截断）与标签 key 一致性单测。
 - `npm run test:integration`：保存钩子（真实 SQLite 事务，含标签物化与不覆盖保证）、API 标签 CRUD/绑定、备份往返（含 `tagId` 重映射）、统计接口聚合与共享范围。
 - `npm run lint`、`npx tsc --noEmit`：零警告、类型检查。
-- `npm run test:e2e`：`e2e/cen.spec.ts`（登录 → 建链路 → 绑定知识点 → 编辑 → 概览 → 关系图；以及错题详情入口创建链路并跳转）。
+- `npm run test:e2e`：`e2e/cen.spec.ts`（登录 → 建链路 → 绑定知识点 → 编辑 → 概览 → 关系图；错题详情入口创建链路并跳转；知识点管理搜索/改名/二次确认删除并校验关系清理）。

@@ -3,6 +3,9 @@
 /** CEN 知识点在 KnowledgeTag.tagSet 中的固定值，与上游 default / 教材体系隔离 */
 export const CEN_TAG_SET = "cen";
 
+/** 关系变化后通知知识点管理刷新使用次数（仅客户端事件） */
+export const CEN_TAGS_CHANGED_EVENT = "cen-tags-changed";
+
 /** 关系方向固定为 from → to */
 export type CenRelationKind = "root-cause" | "prerequisite";
 

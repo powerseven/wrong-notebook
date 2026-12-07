@@ -90,3 +90,60 @@ test('[E2E-CEN02] 错题详情可发现 CEN 入口并创建根因链', async ({ 
         await scenario.db.cenTrace.deleteMany({ where: { userId: scenario.user.id, errorItemId: item.id } });
     }
 });
+
+test('[E2E-CEN03] /cen/graph 知识点管理可搜索、改名并二次确认删除', async ({ page, scenario }) => {
+    const fromLabel = `管理起点${scenario.marker}`;
+    const toLabel = `管理终点${scenario.marker}`;
+    const renamed = `改名后${scenario.marker}`;
+
+    try {
+        await scenario.login(page);
+        await page.goto('/cen/graph');
+        const manager = page.getByTestId('cen-tag-manager');
+        await expect(manager).toBeVisible();
+
+        for (const name of [fromLabel, toLabel]) {
+            await manager.getByTestId('cen-tag-new-name').fill(name);
+            await manager.getByTestId('cen-tag-create').click();
+            await expect(manager.getByTestId('cen-tag-notice')).toContainText(/知识点已创建|Knowledge point created/);
+            await expect(manager.getByTestId('cen-tag-row').filter({ hasText: name })).toBeVisible();
+        }
+
+        await page.getByLabel(/起点知识点|From knowledge point/).fill(fromLabel);
+        await page.getByLabel(/终点知识点|To knowledge point/).fill(toLabel);
+        await page.getByTestId('cen-create-relation').click();
+        await expect(page.getByTestId('cen-graph-notice')).toContainText(/关系已添加|Relation added/);
+        await manager.getByTestId('cen-tag-refresh').click();
+        const row = manager.getByTestId('cen-tag-row').filter({ hasText: fromLabel });
+        await expect(row.getByTestId('cen-tag-count')).toContainText(/使用 1 次|Used 1 times/);
+        const tagId = await row.getAttribute('data-tag-id');
+        expect(tagId).toBeTruthy();
+        const rowById = manager.locator(`[data-testid="cen-tag-row"][data-tag-id="${tagId}"]`);
+
+        await manager.getByTestId('cen-tag-search').fill(toLabel);
+        await expect(manager.getByTestId('cen-tag-row')).toHaveCount(1);
+        await expect(manager.getByText(fromLabel)).toHaveCount(0);
+        await manager.getByTestId('cen-tag-search').fill('');
+
+        await rowById.getByTestId('cen-tag-rename').click();
+        await rowById.getByTestId('cen-tag-rename-input').fill(renamed);
+        await rowById.getByTestId('cen-tag-rename-save').click();
+        await expect(manager.getByTestId('cen-tag-notice')).toContainText(/知识点已改名|Knowledge point renamed/);
+        await expect(rowById.getByTestId('cen-tag-name')).toHaveText(renamed);
+
+        await rowById.getByTestId('cen-tag-delete').click();
+        await expect(rowById.getByTestId('cen-tag-delete-confirm')).toBeVisible();
+        await rowById.getByTestId('cen-tag-delete-cancel').click();
+        await expect(rowById.getByTestId('cen-tag-name')).toHaveText(renamed);
+        await rowById.getByTestId('cen-tag-delete').click();
+        await rowById.getByTestId('cen-tag-delete-confirm').click();
+        await expect(manager.getByTestId('cen-tag-notice')).toContainText(/知识点已删除|Knowledge point deleted/);
+        await expect(manager.locator(`[data-testid="cen-tag-row"][data-tag-id="${tagId}"]`)).toHaveCount(0);
+
+        expect(await scenario.db.knowledgeTag.findUnique({ where: { id: tagId! } })).toBeNull();
+        expect(await scenario.db.cenRelation.count({ where: { userId: scenario.user.id } })).toBe(0);
+    } finally {
+        await scenario.db.cenRelation.deleteMany({ where: { userId: scenario.user.id } });
+        await scenario.db.knowledgeTag.deleteMany({ where: { userId: scenario.user.id, tagSet: 'cen' } });
+    }
+});
